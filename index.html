@@ -168,6 +168,22 @@
     <section class="view" id="v-plantoes" hidden>
       <div class="card-h"><h2 class="h">Plantões</h2><button type="button" class="btn" data-newshift>Lançar plantão</button></div>
       <div class="grid one">
+        <article class="card" id="calCard">
+          <div class="cal-h"><button type="button" class="icon" id="calPrev" aria-label="Mês anterior">‹</button><h2 id="calT">Escala</h2><button type="button" class="icon" id="calNext" aria-label="Próximo mês">›</button></div>
+          <div class="cal" id="cal" role="grid" aria-label="Calendário de plantões"></div>
+          <div class="cal-leg" id="calLeg"></div>
+          <div class="calday" id="calDay" hidden></div>
+          <div class="calsum" id="calSum"></div>
+        </article>
+        <article class="card" id="estCard" hidden>
+          <h2>Estes valores parecem totais do mês</h2>
+          <p class="hint">Estes lançamentos têm valor bem acima do plantão do hospital (mais que o dobro). Se forem o total do mês lançado de uma vez, converta em <b>Estimativa do mês</b>: ela não vira bolinha no calendário nem conta como plantão, e é trocada pela soma dos plantões reais quando você lançá-los. Nada é convertido sem você marcar.</p>
+          <ul id="estList" class="estlist"></ul>
+          <div class="row">
+            <button type="button" class="btn" id="estConv">Converter marcados</button>
+            <button type="button" class="btn ghost" id="estKeep">Marcados são plantões mesmo</button>
+          </div>
+        </article>
         <article class="card"><h2>A receber</h2><p class="hint" id="shRecvHint"></p><ul id="shRecv" class="txlist"></ul></article>
         <article class="card"><h2 id="shMonthT">Feitos no mês</h2><div id="shMonth"></div></article>
         <article class="card"><div class="card-h"><h2>Hospitais</h2><button type="button" class="btn sm ghost" data-newhosp>Novo hospital</button></div><ul id="hospList" class="txlist"></ul></article>
@@ -345,6 +361,11 @@
       <label class="fld"><span>Atraso em meses</span><input type="number" id="hDelay" min="0" max="12" inputmode="numeric" value="1" required></label>
     </div>
     <p class="hint" id="hHint"></p>
+    <div class="row2">
+      <label class="fld"><span>Início padrão</span><input type="time" id="hStart" value="07:00"></label>
+      <label class="fld"><span>Duração padrão (h)</span><input type="number" id="hDur" min="1" max="48" step="0.5" inputmode="decimal" value="12"></label>
+    </div>
+    <div class="fld"><span>Cor no calendário</span><div class="swatches" id="hColors" role="radiogroup" aria-label="Cor do hospital"></div><p class="hint" id="hColorHint"></p></div>
     <p class="err" id="hospErr"></p>
     <div class="sheet-f">
       <button type="button" class="btn red ghost" id="hospDel" hidden>Excluir</button>
@@ -357,10 +378,57 @@
 <dialog id="shiftDlg" class="sheet">
   <form id="shiftForm" method="dialog">
     <div class="sheet-h"><h2 id="shiftTitle">Lançar plantão</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <div class="seg big2" role="radiogroup" aria-label="Tipo">
+      <label><input type="radio" name="skind" id="kShift" value="shift" checked><span>Plantão</span></label>
+      <label><input type="radio" name="skind" id="kEst" value="est"><span>Estimativa do mês</span></label>
+    </div>
+    <p class="hint" id="kEstHint" hidden>Total esperado do hospital no mês, lançado de uma vez. Não vira bolinha nem conta como plantão. Quando houver plantões lançados neste hospital e mês, vale a soma deles no lugar da estimativa.</p>
     <div class="fld"><span>Hospital</span><div id="sHosp" class="chips"></div></div>
-    <label class="fld"><span>Data do plantão</span><input type="date" id="sDate" required></label>
-    <label class="fld amt"><span>Valor</span><div><b>R$</b><input id="sValue" inputmode="decimal" placeholder="0,00" required></div></label>
+    <label class="fld" id="sDateW"><span>Data (dia em que começa)</span><input type="date" id="sDate"></label>
+    <label class="fld" id="sMonthW" hidden><span>Mês</span><input type="month" id="sMonth"></label>
+    <div id="sTimeW" class="sgrid">
+      <div class="row2">
+        <label class="fld"><span>Início</span><input type="time" id="sStart"></label>
+        <div class="fld"><span>Termina</span><p class="send" id="sEnd"></p></div>
+      </div>
+      <div class="fld"><span>Duração</span>
+        <div class="chips" id="sDur"><button type="button" data-dur="6">6 h</button><button type="button" data-dur="12">12 h</button><button type="button" data-dur="24">24 h</button><button type="button" data-dur="other">Outra</button></div>
+        <input type="number" id="sDurN" min="0.5" max="48" step="0.5" inputmode="decimal" placeholder="Horas (ex.: 8)" aria-label="Duração em horas" hidden>
+      </div>
+      <div class="fld"><span>Situação</span>
+        <div class="seg big2" role="radiogroup" aria-label="Situação">
+          <label><input type="radio" name="sst" id="stAg" value="agendado"><span>Agendado</span></label>
+          <label><input type="radio" name="sst" id="stFe" value="feito"><span>Feito</span></label>
+        </div>
+      </div>
+    </div>
+    <label class="fld amt"><span id="sValueL">Valor</span><div><b>R$</b><input id="sValue" inputmode="decimal" placeholder="0,00"></div></label>
     <p class="hint" id="sHint"></p>
+    <p class="warn" id="sOver" hidden></p>
+    <div id="sRepW" class="sgrid">
+      <div class="fld"><span>Repetir</span>
+        <div class="chips" id="rType"><button type="button" data-rt="none">Não repetir</button><button type="button" data-rt="daily">Diária</button><button type="button" data-rt="weekly">Semanal</button><button type="button" data-rt="monthly">Mensal</button><button type="button" data-rt="days">A cada N dias</button></div>
+      </div>
+      <div id="rWeekW" class="sgrid" hidden>
+        <div class="chips wds" id="rDays"></div>
+        <label class="fld inl"><span>A cada</span><input type="number" id="rEveryW" min="1" max="12" inputmode="numeric" value="1"><span>semana(s)</span></label>
+      </div>
+      <div id="rMonW" class="seg big2" role="radiogroup" aria-label="Repetição mensal" hidden>
+        <label><input type="radio" name="rmon" id="rMonDay" value="day" checked><span id="rMonDayL">Mesmo dia</span></label>
+        <label><input type="radio" name="rmon" id="rMonPos" value="pos"><span id="rMonPosL">Mesma posição</span></label>
+      </div>
+      <label class="fld inl" id="rDaysW" hidden><span>A cada</span><input type="number" id="rEveryD" min="2" max="60" inputmode="numeric" value="2"><span>dias</span></label>
+      <div id="rEndW" class="sgrid" hidden>
+        <div class="seg big2" role="radiogroup" aria-label="Fim da repetição">
+          <label><input type="radio" name="rend" id="rEndCount" value="count" checked><span>Após N vezes</span></label>
+          <label><input type="radio" name="rend" id="rEndDate" value="until"><span>Até uma data</span></label>
+        </div>
+        <label class="fld inl" id="rCountW"><span>Total de</span><input type="number" id="rCount" min="2" max="366" inputmode="numeric" value="8"><span>plantões</span></label>
+        <label class="fld" id="rUntilW" hidden><span>Última data</span><input type="date" id="rUntil"></label>
+        <p class="hint" id="rPrevH"></p>
+        <ul class="rprev" id="rPrev"></ul>
+      </div>
+    </div>
     <p class="err" id="shiftErr"></p>
     <div class="sheet-f">
       <button type="button" class="btn red ghost" id="shiftDel" hidden>Excluir</button>

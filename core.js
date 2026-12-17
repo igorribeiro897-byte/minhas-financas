@@ -207,16 +207,111 @@ const shiftKey = (hospId, ym) => hospId + '|' + ym;
 const ymLabel = ym => `${MES3[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
 // Dia em que os plantões feitos no mês `compYm` são pagos: dia de pagamento do hospital, `delay` meses depois.
 const shiftPayDate = (h, compYm) => dayIn(addYm(compYm, h.delay || 0), h.payDay);
-// Soma dos plantões por hospital e mês em que foram feitos.
+/* Campos opcionais de cada plantão (dados antigos não têm e não são reescritos):
+   start 'HH:MM', dur (horas), st 'agendado' | 'feito' (sem st = feito), series (id da repetição),
+   kind 'est' = "Estimativa do mês" (total do mês lançado de uma vez: não é plantão nem bolinha no calendário),
+   notEst = a pessoa disse que não é estimativa. No hospital: start e dur padrão, color. */
+const DEF_START = '07:00', DEF_DUR = 12;
+const isEst = x => x && x.kind === 'est';
+const isHHMM = s => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+function shiftInfo(S, x) {
+  const h = (S.hospitals || []).find(y => y.id === x.hosp) || {};
+  const start = isHHMM(x.start) ? x.start : isHHMM(h.start) ? h.start : DEF_START;
+  const dur = Number(x.dur) > 0 ? Number(x.dur) : Number(h.dur) > 0 ? Number(h.dur) : DEF_DUR;
+  return { start, dur, st: x.st === 'agendado' ? 'agendado' : 'feito', est: isEst(x) };
+}
+// Hora em que termina (o noturno pertence ao dia em que começa).
+function shiftEnd(S, x) {
+  const i = shiftInfo(S, x), [h, m] = i.start.split(':').map(Number), min = h * 60 + m + Math.round(i.dur * 60);
+  return { time: pad(Math.floor(min / 60) % 24) + ':' + pad(min % 60), days: Math.floor(min / 1440) };
+}
+const toMin = (date, hhmm) => { const [y, m, d] = date.split('-').map(Number), [h, mi] = hhmm.split(':').map(Number); return Date.UTC(y, m - 1, d, h, mi) / 60000; };
+// Plantões que se sobrepõem a `cand` ({hosp, date, start, dur}), ignorando os ids em `ignore`.
+function shiftOverlaps(S, cand, ignore) {
+  if (isEst(cand)) return [];
+  ignore = ignore || [];
+  const i = shiftInfo(S, cand), a = toMin(cand.date, i.start), b = a + i.dur * 60;
+  return (S.shifts || []).filter(x => {
+    if (isEst(x) || ignore.includes(x.id) || !(S.hospitals || []).some(h => h.id === x.hosp)) return false;
+    const j = shiftInfo(S, x), c = toMin(x.date, j.start);
+    return c < b && a < c + j.dur * 60;
+  });
+}
+// Soma por hospital e mês: plantões reais e estimativas. Se houver plantões reais, vale a soma deles;
+// senão, vale a estimativa. Nunca soma os dois.
 function shiftGroups(S) {
   const g = {};
   for (const x of S.shifts || []) {
     if (!(S.hospitals || []).some(h => h.id === x.hosp)) continue;
     const k = shiftKey(x.hosp, x.date.slice(0, 7));
-    g[k] = g[k] || { key: k, hosp: x.hosp, ym: x.date.slice(0, 7), total: 0, count: 0 };
-    g[k].total = round2(g[k].total + x.value); g[k].count++;
+    const G = g[k] = g[k] || { key: k, hosp: x.hosp, ym: x.date.slice(0, 7), total: 0, count: 0, real: 0, est: 0, hours: 0, booked: 0 };
+    if (isEst(x)) G.est = round2(G.est + x.value);
+    else { const i = shiftInfo(S, x); G.real = round2(G.real + x.value); G.count++; G.hours += i.dur; if (i.st === 'agendado') G.booked++; }
+  }
+  for (const G of Object.values(g)) {
+    G.total = G.count ? G.real : G.est;
+    G.missing = G.est && G.count ? round2(Math.max(0, G.est - G.real)) : 0; // quanto falta para chegar na estimativa
+    G.over = G.est && G.count ? round2(Math.max(0, G.real - G.est)) : 0;
   }
   return g;
+}
+// Plantões com valor bem acima do plantão do hospital (mais que o dobro): provavelmente um total do mês.
+function estCandidates(S) {
+  return (S.shifts || []).filter(x => {
+    const h = (S.hospitals || []).find(y => y.id === x.hosp);
+    return h && !isEst(x) && !x.notEst && h.value > 0 && x.value > 2 * h.value;
+  }).sort((a, b) => a.date.localeCompare(b.date));
+}
+// Receita do mês do plantão já foi recebida (confirmada)?
+const shiftReceived = (S, hosp, ym) => S.tx.some(t => t.shift === shiftKey(hosp, ym) && t.status === 'pago');
+
+/* repetição de plantões */
+const MAX_REPEAT = 366;
+// Posição do dia da semana no mês: n = 1..4, ou -1 = último.
+function weekdayPos(date) {
+  const d = parseDate(date), n = Math.ceil(d.getDate() / 7);
+  return { wd: d.getDay(), n: n > 4 ? -1 : n, last: d.getDate() + 7 > lastDay(date.slice(0, 7)) };
+}
+function nthWeekday(ym, n, wd) {
+  if (n === -1) { const L = lastDay(ym), d = parseDate(`${ym}-${pad(L)}`); return `${ym}-${pad(L - ((d.getDay() - wd + 7) % 7))}`; }
+  const first = parseDate(`${ym}-01`).getDay();
+  return `${ym}-${pad(1 + ((wd - first + 7) % 7) + (n - 1) * 7)}`;
+}
+/* Datas de uma repetição a partir de `start` (inclusive).
+   rule.type: 'none' | 'daily' | 'weekly' (days: [0..6], every: N semanas) | 'monthlyDay' (mesmo dia; meses sem esse dia ficam de fora)
+              | 'monthlyPos' (pos: 1..4 ou -1 = último, mesmo dia da semana) | 'days' (every: N dias)
+   Termina em rule.until (data) ou após rule.count vezes; nunca passa de 2 anos nem de 366 datas. */
+function repeatDates(start, rule) {
+  rule = rule || {};
+  const type = rule.type || 'none';
+  if (type === 'none' || !isDate(start)) return isDate(start) ? [start] : [];
+  const count = rule.count > 0 ? Math.min(MAX_REPEAT, Math.floor(rule.count)) : 0;
+  const cap = parseDate(start); cap.setFullYear(cap.getFullYear() + 2);
+  const limit = isDate(rule.until) && rule.until < ymd(cap) ? rule.until : ymd(cap);
+  if (!count && !isDate(rule.until)) return [start];
+  const out = [];
+  const push = d => { if (d < start) return true; if (d > limit) return false; out.push(d); return out.length < (count || MAX_REPEAT); };
+  const s = parseDate(start), every = Math.max(1, Math.floor(Number(rule.every) || 1));
+  if (type === 'daily' || type === 'days') {
+    const step = type === 'daily' ? 1 : every;
+    for (const d = new Date(s); ; d.setDate(d.getDate() + step)) if (!push(ymd(d))) break;
+  } else if (type === 'weekly') {
+    const days = [...new Set((rule.days && rule.days.length ? rule.days : [s.getDay()]).map(Number))].filter(x => x >= 0 && x <= 6).sort();
+    const w0 = new Date(s); w0.setDate(s.getDate() - s.getDay());
+    outer: for (let w = 0; w < 800; w += every) for (const wd of days) { const d = new Date(w0); d.setDate(w0.getDate() + w * 7 + wd); if (!push(ymd(d))) break outer; }
+  } else if (type === 'monthlyDay') {
+    const day = s.getDate();
+    for (let k = 0; k < 400; k++) {
+      const ym = addYm(start.slice(0, 7), k);
+      if (`${ym}-01` > limit) break;
+      if (day > lastDay(ym)) continue;
+      if (!push(`${ym}-${pad(day)}`)) break;
+    }
+  } else if (type === 'monthlyPos') {
+    const p = weekdayPos(start), n = rule.pos === -1 || (rule.pos >= 1 && rule.pos <= 4) ? rule.pos : p.n;
+    for (let k = 0; k < 400; k++) if (!push(nthWeekday(addYm(start.slice(0, 7), k), n, p.wd))) break;
+  } else return [start];
+  return out;
 }
 // Mantém uma receita prevista por hospital e mês, com o total esperado e a data de pagamento.
 // Receitas já recebidas (pagas) ou ajustadas à mão nunca são alteradas.
@@ -337,7 +432,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

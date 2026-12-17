@@ -346,54 +346,178 @@ function renderInvoices() {
 const PLANT_CAT = 'in-plantoes';
 const plt = n => `${n} ${n === 1 ? 'plantão' : 'plantões'}`;
 const hospById = id => (S.hospitals || []).find(h => h.id === id);
+const WD = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const COR = ['azul', 'laranja', 'verde-água', 'amarelo', 'rosa', 'verde', 'roxo', 'vermelho', 'cinza'];
+const hrs = n => (Math.round(n * 10) / 10).toLocaleString('pt-BR') + '\u00a0h';
+const ymOf = d => d.slice(0, 7);
+const dmY = s => dm(s) + (s.slice(0, 4) !== today().slice(0, 4) ? ' de ' + s.slice(0, 4) : '');
+const realShifts = () => S.shifts.filter(x => !Core.isEst(x) && hospById(x.hosp));
+const byStart = (a, b) => a.date.localeCompare(b.date) || Core.shiftInfo(S, a).start.localeCompare(Core.shiftInfo(S, b).start);
+function shiftTime(x) {
+  const i = Core.shiftInfo(S, x), e = Core.shiftEnd(S, x);
+  return `${i.start}–${e.time}${e.days ? (e.days === 1 ? ' do dia seguinte' : ` (+${e.days} dias)`) : ''} · ${hrs(i.dur)}`;
+}
+let calSel = null;
 function renderShifts() {
   const groups = Core.shiftGroups(S), recv = S.tx.filter(t => t.shift && t.status === 'previsto').sort((a, b) => a.date.localeCompare(b.date));
-  const totRecv = recv.reduce((a, t) => a + t.amount, 0);
+  const totRecv = recv.reduce((a, t) => a + t.amount, 0), ym = ymKey(cur), mes = MESES[cur.getMonth()];
+  const gs = Object.values(groups).filter(g => g.ym === ym);
   // home
   if (!S.hospitals.length) $('homeShift').innerHTML = `<div class="empty">Cadastre os hospitais com valor, dia de pagamento e atraso para o app prever quando cada plantão vai cair.<br><button type="button" class="btn sm em" data-newhosp>Cadastrar hospital</button></div>`;
   else {
-    const ym = ymKey(cur), mine = S.shifts.filter(x => x.date.slice(0, 7) === ym && hospById(x.hosp));
-    const nx = recv[0];
+    const nx = recv[0], n = gs.reduce((a, g) => a + g.count, 0), bk = gs.reduce((a, g) => a + g.booked, 0), tot = gs.reduce((a, g) => a + g.total, 0);
     $('homeShift').innerHTML = `<p class="pbig">${esc(money(totRecv))}</p><p class="hint">A receber de plantões${nx ? ` · próximo: ${esc(money(nx.amount))} em ${dm(nx.date)}${nx.date < today() ? ' (atrasado)' : ''}` : ''}.</p>
-      <p class="hint">${plt(mine.length)} feito${mine.length === 1 ? '' : 's'} em ${MESES[cur.getMonth()]} · ${esc(money(mine.reduce((a, x) => a + x.value, 0)))}</p>
+      <p class="hint">${n ? `${plt(n)} em ${mes}${bk ? ` (${bk} agendado${bk > 1 ? 's' : ''})` : ''}` : `Nenhum plantão em ${mes}`}${tot ? ` · ${esc(money(tot))} previsto` : ''}</p>
       <button type="button" class="btn sm em" data-newshift>Lançar plantão</button>`;
   }
+  renderCal(groups);
+  renderEst();
   // a receber
   $('shRecvHint').textContent = recv.length ? `Total: ${money(totRecv)}. Ao receber, confirme o valor que caiu na conta.` : '';
   $('shRecv').innerHTML = recv.length ? recv.map(t => {
     const g = groups[t.shift], h = g && hospById(g.hosp), late = t.date < today();
     return `<li class="tx plan" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Ver ${esc(t.desc)}">
       <span class="ic" style="background:${col(h ? h.color : 8)}">${esc((h ? h.name : 'P').charAt(0))}</span>
-      <span><div class="d">${esc(h ? h.name : t.desc)}</div><div class="m">${g ? `Plantões de ${Core.ymLabel(g.ym)} · ${plt(g.count)} · ` : ''}${late ? 'atrasado, era para ' : 'previsto para '}${dm(t.date)}</div></span>
+      <span><div class="d">${esc(h ? h.name : t.desc)}</div><div class="m">${g ? `Plantões de ${Core.ymLabel(g.ym)} · ${g.count ? plt(g.count) : 'estimativa'} · ` : ''}${late ? 'atrasado, era para ' : 'previsto para '}${dm(t.date)}</div></span>
       <span class="a">+ ${esc(money(t.amount))}</span>
       <button type="button" class="btn sm ghost" data-recv="${esc(t.id)}" aria-label="Receber ${esc(t.desc)}">Recebi</button></li>`;
   }).join('') : `<li class="empty">${S.shifts.length ? 'Nada a receber.' : 'Lance seus plantões para ver aqui o que vai entrar.'}</li>`;
   // mês
-  const ym = ymKey(cur);
-  $('shMonthT').textContent = `Feitos em ${MESES[cur.getMonth()]}${cur.getFullYear() !== new Date().getFullYear() ? ' de ' + cur.getFullYear() : ''}`;
-  const hs = S.hospitals.filter(h => S.shifts.some(x => x.hosp === h.id && x.date.slice(0, 7) === ym));
+  $('shMonthT').textContent = `Plantões de ${mes}${cur.getFullYear() !== new Date().getFullYear() ? ' de ' + cur.getFullYear() : ''}`;
+  const hs = S.hospitals.filter(h => S.shifts.some(x => x.hosp === h.id && ymOf(x.date) === ym));
   $('shMonth').innerHTML = !S.hospitals.length ? `<div class="empty">Nenhum hospital cadastrado.<br><button type="button" class="btn sm em" data-newhosp>Cadastrar hospital</button></div>`
     : !hs.length ? '<p class="empty">Nenhum plantão neste mês.</p>'
     : hs.map(h => {
-      const list = S.shifts.filter(x => x.hosp === h.id && x.date.slice(0, 7) === ym).sort((a, b) => a.date.localeCompare(b.date));
-      const g = groups[Core.shiftKey(h.id, ym)], t = S.tx.find(x => x.shift === g.key);
-      let m = `Pagamento previsto em ${dm(Core.shiftPayDate(h, ym))}${Core.shiftPayDate(h, ym).slice(0, 4) !== ym.slice(0, 4) ? ' de ' + Core.shiftPayDate(h, ym).slice(0, 4) : ''}`, diff = false;
+      const list = S.shifts.filter(x => x.hosp === h.id && ymOf(x.date) === ym).sort((a, b) => (Core.isEst(b) - Core.isEst(a)) || byStart(a, b));
+      const g = groups[Core.shiftKey(h.id, ym)], t = S.tx.find(x => x.shift === g.key), pay = Core.shiftPayDate(h, ym);
+      let m = `Pagamento previsto em ${dm(pay)}${pay.slice(0, 4) !== ym.slice(0, 4) ? ' de ' + pay.slice(0, 4) : ''}`, diff = false;
       if (t && t.status === 'pago') { m = `Recebido ${money(t.amount)} em ${dm(t.date)}`; if (Math.abs(t.amount - g.total) >= 0.01) { m += ` · esperado ${money(g.total)}`; diff = true; } }
+      const cnt = g.count ? plt(g.count) : 'só estimativa';
       return `<div class="shg"><div class="shg-h"><b>${esc(h.name)}</b><span class="v">${esc(money(g.total))}</span>
-        <span class="m${diff ? ' diff' : ''}">${plt(list.length)} · ${esc(m)}</span></div>
-        <ul class="txlist">${list.map(x => `<li class="tx" data-shift="${esc(x.id)}" tabindex="0" role="button" aria-label="Editar plantão de ${dm(x.date)}">
-          <span class="ic" style="background:${col(h.color)}">${parseDate(x.date).getDate()}</span>
-          <span><div class="d">${cap(['domingo','segunda','terça','quarta','quinta','sexta','sábado'][parseDate(x.date).getDay()])}, ${dm(x.date)}</div><div class="m">${esc(h.name)}</div></span>
-          <span class="a">${esc(money(x.value))}</span></li>`).join('')}</ul></div>`;
+        <span class="m${diff ? ' diff' : ''}">${cnt} · ${esc(m)}</span></div>
+        <ul class="txlist">${list.map(x => {
+          const est = Core.isEst(x), i = Core.shiftInfo(S, x);
+          return `<li class="tx${est && g.count ? ' muted' : ''}" data-shift="${esc(x.id)}" tabindex="0" role="button" aria-label="Editar ${est ? 'estimativa' : 'plantão de ' + dm(x.date)}">
+          <span class="ic" style="background:${col(h.color)}">${est ? 'E' : parseDate(x.date).getDate()}</span>
+          <span><div class="d">${est ? 'Estimativa do mês' : `${cap(WD[parseDate(x.date).getDay()])}, ${dm(x.date)}`}</div><div class="m">${est ? (g.count ? 'Substituída pela soma dos plantões lançados' : 'Vale até você lançar os plantões') : `${esc(shiftTime(x))} · ${i.st}`}</div></span>
+          <span class="a">${esc(money(x.value))}</span></li>`;
+        }).join('')}</ul></div>`;
     }).join('');
   // hospitais
   $('hospList').innerHTML = S.hospitals.length ? S.hospitals.map(h => `<li class="tx" data-hosp="${esc(h.id)}" tabindex="0" role="button" aria-label="Editar ${esc(h.name)}">
     <span class="ic" style="background:${col(h.color)}">${esc(h.name.charAt(0))}</span>
-    <span><div class="d">${esc(h.name)}</div><div class="m">Paga dia ${h.payDay} · ${h.delay ? h.delay + (h.delay > 1 ? ' meses' : ' mês') + ' depois' : 'no mesmo mês'}</div></span>
+    <span><div class="d">${esc(h.name)}</div><div class="m">Paga dia ${h.payDay} · ${h.delay ? h.delay + (h.delay > 1 ? ' meses' : ' mês') + ' depois' : 'no mesmo mês'} · ${esc(Core.shiftInfo(S, { hosp: h.id }).start)}, ${hrs(Core.shiftInfo(S, { hosp: h.id }).dur)}</div></span>
     <span class="a">${esc(money(h.value))}</span></li>`).join('') : '<li class="empty">Nenhum hospital ainda.</li>';
 }
+// calendário
+function renderCal(groups) {
+  const ym = ymKey(cur), y = cur.getFullYear(), m = cur.getMonth(), td = today();
+  $('calT').textContent = `${cap(MESES[m])} ${y}`;
+  const first = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate(), by = {};
+  realShifts().forEach(x => { if (ymOf(x.date) === ym) (by[x.date] = by[x.date] || []).push(x); });
+  let h = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((w, i) => `<span class="wd" role="columnheader" aria-label="${WD[i]}">${w}</span>`).join('');
+  for (let i = 0; i < first; i++) h += '<span aria-hidden="true"></span>';
+  for (let d = 1; d <= days; d++) {
+    const ds = `${ym}-${String(d).padStart(2, '0')}`, list = (by[ds] || []).sort(byStart);
+    const dots = list.slice(0, 3).map(x => `<i style="background:${col(hospById(x.hosp).color)}"></i>`).join('') + (list.length > 3 ? `<b>+${list.length - 3}</b>` : '');
+    h += `<button type="button" data-cday="${ds}" class="${ds === td ? 'today' : ''}${ds === calSel ? ' sel' : ''}" aria-pressed="${ds === calSel}" aria-label="${d} de ${MESES[m]}${ds === td ? ', hoje' : ''}: ${list.length ? plt(list.length) + ' (' + list.map(x => hospById(x.hosp).name).join(', ') + ')' : 'sem plantão'}"><span>${d}</span><span class="dots">${dots}</span></button>`;
+  }
+  $('cal').innerHTML = h;
+  $('calLeg').innerHTML = S.hospitals.map(x => `<span><i style="background:${col(x.color)}"></i>${esc(x.name)}</span>`).join('');
+  // dia escolhido
+  const sel = calSel && ymOf(calSel) === ym ? calSel : null;
+  $('calDay').hidden = !sel;
+  if (sel) {
+    const list = (by[sel] || []).sort(byStart);
+    $('calDay').innerHTML = `<h3>${cap(WD[parseDate(sel).getDay()])}, ${dmy(sel)}</h3>
+      ${list.length ? `<ul>${list.map(x => {
+        const hh = hospById(x.hosp), i = Core.shiftInfo(S, x), ov = Core.shiftOverlaps(S, x, [x.id]).length;
+        return `<li><i class="dt" style="background:${col(hh.color)}"></i><div><div class="d">${esc(hh.name)} · ${esc(money(x.value))}</div>
+          <div class="m">${esc(shiftTime(x))} · ${i.st}${ov ? ' · <span class="warn">sobrepõe outro plantão</span>' : ''}</div></div>
+          <div class="acts"><button type="button" class="btn sm ghost" data-shift="${esc(x.id)}">Editar</button><button type="button" class="btn sm ghost red" data-shdel="${esc(x.id)}">Excluir</button></div></li>`;
+      }).join('')}</ul>` : '<p class="hint">Nenhum plantão neste dia.</p>'}
+      <div><button type="button" class="btn sm em" data-newshift="${sel}">Adicionar plantão neste dia</button></div>`;
+  }
+  // resumo do mês por hospital
+  const gs = S.hospitals.map(x => groups[Core.shiftKey(x.id, ym)]).filter(Boolean);
+  if (!S.hospitals.length) { $('calSum').innerHTML = `<p class="empty">Cadastre um hospital para lançar plantões.<br><button type="button" class="btn sm em" data-newhosp>Cadastrar hospital</button></p>`; return; }
+  if (!gs.length) { $('calSum').innerHTML = `<p class="hint">Nenhum plantão em ${MESES[m]}. Toque em um dia para adicionar.</p>`; return; }
+  const n = gs.reduce((a, g) => a + g.count, 0), hours = gs.reduce((a, g) => a + g.hours, 0), tot = gs.reduce((a, g) => a + g.total, 0);
+  $('calSum').innerHTML = gs.map(g => {
+    const hh = hospById(g.hosp);
+    let m2 = g.count ? `${plt(g.count)} · ${hrs(g.hours)}${g.booked ? ` · ${g.booked} agendado${g.booked > 1 ? 's' : ''}` : ''}` : 'Nenhum plantão lançado';
+    if (g.est && g.count) m2 += g.missing ? ` · estimativa ${esc(money(g.est))}, <b>faltam ${esc(money(g.missing))}</b>` : g.over ? ` · passou ${esc(money(g.over))} da estimativa de ${esc(money(g.est))}` : ` · chegou na estimativa de ${esc(money(g.est))}`;
+    else if (g.est) m2 += ` · vale a estimativa de ${esc(money(g.est))}`;
+    return `<div class="r"><i class="dt" style="background:${col(hh.color)}"></i><b>${esc(hh.name)}</b><span class="v">${esc(money(g.total))}</span><span class="m">${m2}</span></div>`;
+  }).join('') + `<div class="r tot"><span></span><span>Total do mês · ${plt(n)} · ${hrs(hours)}</span><span class="v">${esc(money(tot))}</span></div>`;
+}
+$('calPrev').onclick = () => shiftMonth(-1);
+$('calNext').onclick = () => shiftMonth(1);
+// estimativas: lançamentos com valor bem acima do plantão
+function renderEst() {
+  const list = Core.estCandidates(S);
+  $('estCard').hidden = !list.length;
+  if (!list.length) return;
+  const keep = new Set([...$('estList').querySelectorAll('input:checked')].map(i => i.value));
+  $('estList').innerHTML = list.map(x => {
+    const h = hospById(x.hosp), r = x.value / h.value;
+    return `<li><label><input type="checkbox" value="${esc(x.id)}"${keep.has(x.id) ? ' checked' : ''}><i class="dt" style="background:${col(h.color)}"></i>
+      <span><b>${esc(h.name)} · ${esc(money(x.value))}</b><small>${esc(dmY(x.date))} · ${Core.ymLabel(ymOf(x.date))} · cerca de ${r.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}× o plantão de ${esc(money(h.value))}</small></span></label></li>`;
+  }).join('');
+}
+const estPicked = () => [...$('estList').querySelectorAll('input:checked')].map(i => S.shifts.find(x => x.id === i.value)).filter(Boolean);
+$('estConv').onclick = async () => {
+  let list = estPicked();
+  if (!list.length) { toast('Marque os lançamentos que são totais do mês'); return; }
+  list = await guardReceived(list, 'converter'); if (!list) return;
+  const before = snapshot();
+  list.forEach(x => { x.kind = 'est'; });
+  commit(list.length > 1 ? `${list.length} lançamentos viraram estimativa` : 'Lançamento virou estimativa', before);
+};
+$('estKeep').onclick = () => {
+  const list = estPicked();
+  if (!list.length) { toast('Marque os lançamentos que são plantões mesmo'); return; }
+  const before = snapshot();
+  list.forEach(x => { x.notEst = true; });
+  commit('Mantidos como plantão', before);
+};
+// Plantões de meses já recebidos só mudam se você confirmar. Devolve a lista a alterar ou null.
+async function guardReceived(list, verb, after) {
+  const isRec = y => Core.shiftReceived(S, y.hosp, ymOf(y.date)) || (after && after(y) && Core.shiftReceived(S, ...after(y)));
+  const rec = list.filter(isRec);
+  if (!rec.length) return list;
+  const meses = [...new Set(rec.map(y => `${hospById(y.hosp)?.name || 'Hospital'} (${Core.ymLabel(ymOf(y.date))})`))].join(', ');
+  const all = rec.length === list.length;
+  const v = await choice('Plantão de mês já recebido', `<p>${rec.length === 1 ? 'Um plantão' : rec.length + ' plantões'} ${all && list.length > 1 ? '' : 'desta escolha '}já ${rec.length === 1 ? 'foi recebido' : 'foram recebidos'}: ${esc(meses)}.</p><p>O valor que caiu na conta não muda. Quer ${verb} mesmo assim?</p>`, [
+    { v: 'some', label: 'Só os não recebidos', hidden: all },
+    { v: 'all', label: all ? (list.length > 1 ? `Sim, ${verb} todos` : `Sim, ${verb}`) : `${cap(verb)} todos` , cls: 'ghost' },
+    { v: null, label: 'Cancelar', cls: 'ghost' }]);
+  if (v === 'some') return list.filter(y => !isRec(y));
+  if (v === 'all') return list;
+  return null;
+}
+// Plantão de uma repetição: só este, este e os próximos, ou todos. Devolve a lista ou null.
+async function seriesScope(x, verb) {
+  const mates = x.series ? S.shifts.filter(y => y.series === x.series && y.id !== x.id) : [];
+  if (!mates.length) return [x];
+  const all = [x, ...mates].sort(byStart), next = all.filter(y => y.date >= x.date);
+  const v = await choice(`${cap(verb)} plantão repetido`, `<p>Este plantão faz parte de uma repetição com ${all.length} datas.</p>`, [
+    { v: 'one', label: 'Só este' },
+    { v: 'next', label: `Este e os próximos (${next.length})`, cls: 'ghost', hidden: next.length === all.length || next.length === 1 },
+    { v: 'all', label: `Todos (${all.length})`, cls: 'ghost' },
+    { v: null, label: 'Cancelar', cls: 'ghost' }]);
+  return v === 'one' ? [x] : v === 'next' ? next : v === 'all' ? all : null;
+}
+async function deleteShift(x) {
+  let list = await seriesScope(x, 'excluir'); if (!list) return false;
+  list = await guardReceived(list, 'excluir'); if (!list || !list.length) return false;
+  const before = snapshot(), ids = new Set(list.map(y => y.id));
+  S.shifts = S.shifts.filter(y => !ids.has(y.id));
+  commit(list.length > 1 ? `${plt(list.length)} excluídos` : (Core.isEst(x) ? 'Estimativa excluída' : 'Plantão excluído'), before);
+  return true;
+}
 // hospital
-let editHosp = null;
+let editHosp = null, pickColor = 0;
 function hospHint() {
   const pay = Math.round(Number($('hPay').value)), delay = Math.max(0, Math.round(Number($('hDelay').value) || 0));
   if (!(pay >= 1 && pay <= 31)) { $('hHint').textContent = ''; return; }
@@ -401,24 +525,49 @@ function hospHint() {
   $('hHint').textContent = `Exemplo: plantões feitos em ${MESES[new Date().getMonth()]} serão pagos em ${dmy(d)}${d.slice(0, 4) !== ym.slice(0, 4) ? ' de ' + d.slice(0, 4) : ''}.`;
 }
 ['hPay', 'hDelay'].forEach(i => $(i).addEventListener('input', hospHint));
+const usedColors = () => S.hospitals.filter(h => !editHosp || h.id !== editHosp.id).map(h => h.color);
+function drawColors() {
+  const used = usedColors(), full = COR.every((_, i) => used.includes(i));
+  $('hColors').innerHTML = COR.map((c, i) => {
+    const dis = !full && used.includes(i) && i !== pickColor;
+    return `<button type="button" role="radio" data-hc="${i}" class="${i === pickColor ? 'on' : ''}" aria-checked="${i === pickColor}" aria-label="${c}${dis ? ', já usada' : ''}" style="background:${col(i)}"${dis ? ' disabled' : ''}></button>`;
+  }).join('');
+  const who = S.hospitals.find(h => h.color === pickColor && (!editHosp || h.id !== editHosp.id));
+  $('hColorHint').textContent = full ? (who ? `Todas as cores estão em uso; ${who.name} também usa ${COR[pickColor]}.` : 'Todas as cores estão em uso.') : `${cap(COR[pickColor])}. Cores apagadas já são de outro hospital.`;
+}
+$('hColors').addEventListener('click', e => { const b = e.target.closest('[data-hc]'); if (!b || b.disabled) return; pickColor = Number(b.dataset.hc); drawColors(); });
 function openHosp(h) {
   editHosp = h || null;
   $('hospTitle').textContent = h ? 'Editar hospital' : 'Novo hospital';
   $('hName').value = h ? h.name : ''; $('hValue').value = h ? fmtInput(h.value) : '';
   $('hPay').value = h ? h.payDay : ''; $('hDelay').value = h ? h.delay : 1;
+  const inf = h ? Core.shiftInfo(S, { hosp: h.id }) : { start: Core.DEF_START, dur: Core.DEF_DUR };
+  $('hStart').value = inf.start; $('hDur').value = String(inf.dur);
+  const used = usedColors();
+  pickColor = h && Number.isInteger(h.color) ? h.color : ([0, 2, 1, 4, 6, 3, 5, 7, 8].find(i => !used.includes(i)) ?? 8);
+  drawColors();
   $('hospDel').hidden = !h; $('hospErr').textContent = ''; hospHint();
   $('hospDlg').showModal();
 }
 $('hospForm').addEventListener('submit', e => {
   e.preventDefault();
   const name = $('hName').value.trim(), value = parseMoney($('hValue').value), payDay = Math.round(Number($('hPay').value)), delay = Math.round(Number($('hDelay').value));
+  const start = $('hStart').value, dur = Number(String($('hDur').value).replace(',', '.'));
   if (!name) { $('hospErr').textContent = 'Dê um nome ao hospital.'; return; }
   if (!(value >= 0)) { $('hospErr').textContent = 'Informe o valor do plantão.'; return; }
   if (!(payDay >= 1 && payDay <= 31)) { $('hospErr').textContent = 'Dia do pagamento entre 1 e 31.'; return; }
   if (!(delay >= 0 && delay <= 12)) { $('hospErr').textContent = 'Atraso entre 0 e 12 meses.'; return; }
+  if (!/^\d\d:\d\d$/.test(start)) { $('hospErr').textContent = 'Informe o horário de início padrão.'; return; }
+  if (!(dur >= 0.5 && dur <= 48)) { $('hospErr').textContent = 'Duração padrão entre 0,5 e 48 horas.'; return; }
   const before = snapshot();
-  if (editHosp) Object.assign(hospById(editHosp.id), { name, value, payDay, delay });
-  else { const used = S.hospitals.map(h => h.color); S.hospitals.push({ id: 'hosp-' + uid(), name, value, payDay, delay, color: [0, 2, 1, 4, 6, 3, 5, 7].find(i => !used.includes(i)) ?? 8 }); }
+  if (editHosp) {
+    const h = hospById(editHosp.id), inf = Core.shiftInfo(S, { hosp: h.id });
+    Object.assign(h, { name, value, payDay, delay });
+    if (h.color !== pickColor) h.color = pickColor;
+    // só grava início/duração se mudaram (plantões antigos sem horário próprio passam a usar o novo padrão)
+    if (start !== inf.start) h.start = start;
+    if (dur !== inf.dur) h.dur = dur;
+  } else S.hospitals.push({ id: 'hosp-' + uid(), name, value, payDay, delay, color: pickColor, start, dur });
   $('hospDlg').close();
   commit(editHosp ? 'Hospital atualizado' : 'Hospital cadastrado', before);
 });
@@ -432,59 +581,221 @@ $('hospDel').onclick = async () => {
   commit('Hospital excluído', before);
 };
 // plantão
-let editShift = null, pickHosp = null;
+let editShift = null, pickHosp = null, pickDur = Core.DEF_DUR, stTouched = false, rType = 'none', rDays = [], prevOff = new Set();
+const isEstMode = () => $('kEst').checked;
+const curDur = () => pickDur === 'other' ? Number(String($('sDurN').value).replace(',', '.')) : pickDur;
+const curSt = () => $('stAg').checked ? 'agendado' : 'feito';
+function setDur(d) {
+  pickDur = [6, 12, 24].includes(Number(d)) ? Number(d) : d === 'other' ? 'other' : 'other';
+  if (pickDur === 'other' && d !== 'other') $('sDurN').value = String(d);
+  $('sDur').querySelectorAll('[data-dur]').forEach(b => { const on = b.dataset.dur === String(pickDur); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  $('sDurN').hidden = pickDur !== 'other';
+}
+function autoSt() { if (!stTouched) { const ag = $('sDate').value > today(); $('stAg').checked = ag; $('stFe').checked = !ag; } }
 function drawHospChips() {
   $('sHosp').innerHTML = S.hospitals.map(h => `<button type="button" data-ph="${esc(h.id)}" class="${h.id === pickHosp ? 'on' : ''}" aria-pressed="${h.id === pickHosp}"><i class="dot" style="background:${col(h.color)}"></i>${esc(h.name)}</button>`).join('');
   shiftHint();
 }
-function shiftHint() {
-  const h = hospById(pickHosp), d = $('sDate').value;
-  $('sHint').textContent = h && d ? `Entra no pagamento de ${dmy(Core.shiftPayDate(h, d.slice(0, 7)))}${Core.shiftPayDate(h, d.slice(0, 7)).slice(0, 4) !== today().slice(0, 4) ? ' de ' + Core.shiftPayDate(h, d.slice(0, 7)).slice(0, 4) : ''}.` : '';
+function drawKind() {
+  const est = isEstMode();
+  $('kEstHint').hidden = !est; $('sDateW').hidden = est; $('sMonthW').hidden = !est; $('sTimeW').hidden = est;
+  $('sRepW').hidden = est || !!editShift; $('shiftMore').hidden = !!editShift || est;
+  $('sValueL').textContent = est ? 'Total estimado do mês' : 'Valor do plantão';
+  shiftHint();
 }
-$('sDate').addEventListener('input', shiftHint);
+function shiftHint() {
+  const h = hospById(pickHosp), est = isEstMode(), d = est ? ($('sMonth').value ? $('sMonth').value + '-01' : '') : $('sDate').value;
+  const pay = h && d ? Core.shiftPayDate(h, ymOf(d)) : '';
+  $('sHint').textContent = pay ? `Entra no pagamento de ${dmy(pay)}${pay.slice(0, 4) !== today().slice(0, 4) ? ' de ' + pay.slice(0, 4) : ''}.` : '';
+  const inf = { start: $('sStart').value || Core.DEF_START, dur: curDur() };
+  $('sEnd').textContent = !est && /^\d\d:\d\d$/.test(inf.start) && inf.dur > 0 ? (() => { const e = Core.shiftEnd(S, { hosp: pickHosp, ...inf }); return e.time + (e.days ? (e.days === 1 ? ' do dia seguinte' : ` (+${e.days} dias)`) : ''); })() : '—';
+  drawOverlap();
+  drawRepeat();
+}
+function cand(date) { return { hosp: pickHosp, date, start: $('sStart').value || Core.DEF_START, dur: curDur() }; }
+const ovText = y => `${hospById(y.hosp).name}, ${dm(y.date)} ${Core.shiftInfo(S, y).start}–${Core.shiftEnd(S, y).time}`;
+function drawOverlap() {
+  const el = $('sOver'), d = $('sDate').value;
+  el.hidden = true;
+  if (isEstMode() || !d || !hospById(pickHosp) || !(curDur() > 0) || rType !== 'none' && !editShift) return;
+  const ov = Core.shiftOverlaps(S, cand(d), editShift ? [editShift.id] : []);
+  if (ov.length) { el.hidden = false; el.textContent = `Atenção: este horário se sobrepõe a ${ov.length > 1 ? ov.length + ' plantões' : 'outro plantão'} (${ov.slice(0, 2).map(ovText).join('; ')}${ov.length > 2 ? '…' : ''}). Você pode salvar mesmo assim.`; }
+}
+function rule() {
+  if (rType === 'none') return { type: 'none' };
+  const d = $('sDate').value, r = { type: rType === 'monthly' ? ($('rMonPos').checked ? 'monthlyPos' : 'monthlyDay') : rType };
+  if (rType === 'weekly') { r.days = rDays.length ? rDays : [parseDate(d).getDay()]; r.every = Number($('rEveryW').value) || 1; }
+  if (rType === 'days') r.every = Math.max(2, Number($('rEveryD').value) || 2);
+  if ($('rEndCount').checked) r.count = Math.max(1, Number($('rCount').value) || 0); else r.until = $('rUntil').value;
+  return r;
+}
+function drawRepeat() {
+  if ($('sRepW').hidden) return;
+  $('rType').querySelectorAll('[data-rt]').forEach(b => { const on = b.dataset.rt === rType; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const d = $('sDate').value;
+  $('rWeekW').hidden = rType !== 'weekly'; $('rMonW').hidden = rType !== 'monthly'; $('rDaysW').hidden = rType !== 'days'; $('rEndW').hidden = rType === 'none';
+  $('rCountW').hidden = !$('rEndCount').checked; $('rUntilW').hidden = !$('rEndDate').checked;
+  if (!d) { $('rPrev').innerHTML = ''; $('rPrevH').textContent = ''; return; }
+  const dd = parseDate(d), wd = dd.getDay(), p = Core.weekdayPos(d);
+  const days = rDays.length ? rDays : [wd];
+  $('rDays').innerHTML = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((w, i) => `<button type="button" data-rd="${i}" class="${days.includes(i) ? 'on' : ''}" aria-pressed="${days.includes(i)}" aria-label="${WD[i]}">${w}</button>`).join('');
+  $('rMonDayL').textContent = `Todo dia ${dd.getDate()}`;
+  const fem = wd >= 1 && wd <= 5; // segunda a sexta: "toda 2ª quinta"; sábado e domingo: "todo 2º sábado"
+  $('rMonPosL').textContent = `${fem ? 'Toda' : 'Todo'} ${p.n === -1 ? (fem ? 'última' : 'último') : p.n + (fem ? 'ª' : 'º')} ${WD[wd]}${fem ? '-feira' : ''} do mês`;
+  if (rType === 'none') { $('rPrev').innerHTML = ''; $('rPrevH').textContent = ''; return; }
+  const r = rule();
+  if (r.until !== undefined && !r.until) { $('rPrev').innerHTML = ''; $('rPrevH').textContent = 'Escolha a última data.'; return; }
+  if (r.until && r.until < d) { $('rPrev').innerHTML = ''; $('rPrevH').textContent = 'A última data deve ser depois da primeira.'; return; }
+  const dates = Core.repeatDates(d, r);
+  const tmp = dates.map((x, i) => ({ id: '__p' + i, ...cand(x) }));
+  const T = { hospitals: S.hospitals, shifts: S.shifts.concat(tmp.filter(y => !prevOff.has(y.date))) };
+  const ovs = tmp.map(y => Core.shiftOverlaps(T, y, [y.id]));
+  const on = dates.filter(x => !prevOff.has(x)).length, nov = tmp.filter((y, i) => !prevOff.has(y.date) && ovs[i].length).length;
+  const capped = r.count ? dates.length < r.count : false;
+  $('rPrevH').innerHTML = `${on} de ${plt(dates.length)} marcados. Desmarque as datas que não quer.${capped ? ' A repetição vai no máximo 2 anos à frente.' : ''}${nov ? ` <span class="warn">${nov} ${nov > 1 ? 'se sobrepõem' : 'se sobrepõe'} a outro plantão (!).</span>` : ''}`;
+  $('rPrev').innerHTML = dates.map((x, i) => `<li><label><input type="checkbox" data-pd="${x}"${prevOff.has(x) ? '' : ' checked'}><span>${['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][parseDate(x).getDay()]}, ${esc(dmY(x))}${ovs[i].length ? ' <span class="ov" title="Sobrepõe outro plantão">!</span>' : ''}</span></label></li>`).join('');
+}
+$('sDate').addEventListener('input', () => { autoSt(); shiftHint(); });
+['sMonth', 'sStart', 'sDurN', 'rEveryW', 'rEveryD', 'rCount', 'rUntil'].forEach(i => $(i).addEventListener('input', shiftHint));
+['kShift', 'kEst'].forEach(i => $(i).addEventListener('change', () => {
+  if (isEstMode() && !$('sMonth').value) $('sMonth').value = ($('sDate').value || today()).slice(0, 7);
+  if (!isEstMode() && !$('sDate').value) $('sDate').value = today();
+  drawKind();
+}));
+['stAg', 'stFe'].forEach(i => $(i).addEventListener('change', () => { stTouched = true; }));
+['rMonDay', 'rMonPos', 'rEndCount', 'rEndDate'].forEach(i => $(i).addEventListener('change', drawRepeat));
+$('sDur').addEventListener('click', e => { const b = e.target.closest('[data-dur]'); if (!b) return; setDur(b.dataset.dur === 'other' ? 'other' : Number(b.dataset.dur)); if (pickDur === 'other') $('sDurN').focus(); shiftHint(); });
+$('rType').addEventListener('click', e => { const b = e.target.closest('[data-rt]'); if (!b) return; rType = b.dataset.rt; prevOff.clear(); shiftHint(); });
+$('rDays').addEventListener('click', e => {
+  const b = e.target.closest('[data-rd]'); if (!b) return;
+  const i = Number(b.dataset.rd), cur0 = rDays.length ? rDays : [parseDate($('sDate').value).getDay()];
+  rDays = cur0.includes(i) ? cur0.filter(x => x !== i) : [...cur0, i];
+  if (!rDays.length) rDays = cur0; // pelo menos um dia
+  shiftHint();
+});
+$('rPrev').addEventListener('change', e => { const c = e.target.closest('[data-pd]'); if (!c) return; if (c.checked) prevOff.delete(c.dataset.pd); else prevOff.add(c.dataset.pd); drawRepeat(); });
 $('sHosp').addEventListener('click', e => {
   const b = e.target.closest('[data-ph]'); if (!b) return;
-  const prevH = hospById(pickHosp), v = parseMoney($('sValue').value);
+  const prevH = hospById(pickHosp), v = parseMoney($('sValue').value), pi = prevH && Core.shiftInfo(S, { hosp: prevH.id });
   pickHosp = b.dataset.ph;
-  if (!$('sValue').value || (prevH && v === prevH.value)) $('sValue').value = fmtInput(hospById(pickHosp).value);
+  const ni = Core.shiftInfo(S, { hosp: pickHosp });
+  if (!isEstMode() && (!$('sValue').value || (prevH && v === prevH.value))) $('sValue').value = fmtInput(hospById(pickHosp).value);
+  if (!editShift || !pi) { // segue o padrão do hospital enquanto não mexeu
+    if (!pi || $('sStart').value === pi.start) $('sStart').value = ni.start;
+    if (!pi || curDur() === pi.dur) setDur(ni.dur);
+  }
   drawHospChips();
 });
-function openShift(x) {
+function openShift(x, date) {
   if (!S.hospitals.length) { openHosp(); toast('Cadastre um hospital primeiro'); return; }
   editShift = x || null;
-  $('shiftTitle').textContent = x ? 'Editar plantão' : 'Lançar plantão';
+  const est = !!x && Core.isEst(x);
+  $('shiftTitle').textContent = x ? (est ? 'Editar estimativa do mês' : 'Editar plantão') : 'Lançar plantão';
   pickHosp = x ? x.hosp : (pickHosp && hospById(pickHosp) ? pickHosp : S.hospitals[0].id);
-  $('sDate').value = x ? x.date : today();
+  $('kShift').checked = !est; $('kEst').checked = est;
+  const def = x ? x.date : date || (ymKey(cur) === ymOf(today()) ? today() : ymKey(cur) + '-01');
+  $('sDate').value = def; $('sMonth').value = ymOf(def);
+  const inf = Core.shiftInfo(S, x || { hosp: pickHosp });
+  $('sStart').value = inf.start; setDur(inf.dur);
+  stTouched = !!x;
+  if (x) { $('stAg').checked = inf.st === 'agendado'; $('stFe').checked = inf.st !== 'agendado'; } else autoSt();
   $('sValue').value = fmtInput(x ? x.value : hospById(pickHosp).value);
-  $('shiftDel').hidden = !x; $('shiftMore').hidden = !!x; $('shiftErr').textContent = '';
-  drawHospChips();
+  rType = 'none'; rDays = []; prevOff = new Set(); $('rEndCount').checked = true; $('rMonDay').checked = true;
+  $('rCount').value = 8; $('rEveryW').value = 1; $('rEveryD').value = 2; $('rUntil').value = '';
+  $('shiftDel').hidden = !x; $('shiftErr').textContent = '';
+  drawKind(); drawHospChips();
   $('shiftDlg').showModal();
 }
-$('shiftForm').addEventListener('submit', e => {
+$('shiftForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const more = e.submitter && e.submitter.value === 'more';
-  const date = $('sDate').value, value = parseMoney($('sValue').value);
-  if (!hospById(pickHosp)) { $('shiftErr').textContent = 'Escolha o hospital.'; return; }
-  if (!date) { $('shiftErr').textContent = 'Escolha a data.'; return; }
-  if (!(value >= 0)) { $('shiftErr').textContent = 'Informe o valor.'; return; }
-  const before = snapshot();
-  if (editShift) Object.assign(S.shifts.find(x => x.id === editShift.id), { hosp: pickHosp, date, value });
-  else S.shifts.push({ id: uid(), hosp: pickHosp, date, value });
+  const more = e.submitter && e.submitter.value === 'more', err = m => { $('shiftErr').textContent = m; };
+  const est = isEstMode(), hosp = pickHosp, value = parseMoney($('sValue').value);
+  if (!hospById(hosp)) return err('Escolha o hospital.');
+  if (!(value >= 0)) return err('Informe o valor.');
+  if (est) return saveEst(hosp, value);
+  const date = $('sDate').value, start = $('sStart').value, dur = curDur(), st = curSt();
+  if (!date) return err('Escolha a data.');
+  if (!/^\d\d:\d\d$/.test(start)) return err('Informe o horário de início.');
+  if (!(dur >= 0.5 && dur <= 48)) return err('Duração entre 0,5 e 48 horas.');
+  if (editShift) return saveEditShift({ hosp, date, value, start, dur, st });
+  // novo (com ou sem repetição)
+  let dates = [date];
+  if (rType !== 'none') {
+    const r = rule();
+    if (r.until !== undefined && !(r.until && r.until >= date)) return err('Escolha uma última data depois da primeira.');
+    dates = Core.repeatDates(date, r).filter(d => !prevOff.has(d));
+    if (!dates.length) return err('Marque pelo menos uma data.');
+  }
+  const before = snapshot(), series = dates.length > 1 ? 'ser-' + uid() : null;
+  const added = dates.map(d => {
+    const y = { id: uid(), hosp, date: d, value, start, dur, st: st === 'feito' && d > today() ? 'agendado' : st };
+    if (series) y.series = series;
+    return y;
+  });
+  const nov = added.filter(y => Core.shiftOverlaps({ hospitals: S.hospitals, shifts: S.shifts.concat(added) }, y, [y.id]).length).length;
+  S.shifts.push(...added);
+  const msg = (added.length > 1 ? `${plt(added.length)} lançados` : 'Plantão lançado') + (nov ? ` · ${nov > 1 ? nov + ' se sobrepõem' : 'sobrepõe outro plantão'}` : '');
   const d = parseDate(date);
   if (ymKey(d) !== ymKey(cur)) cur = new Date(d.getFullYear(), d.getMonth(), 1);
-  if (more) {
-    commit('Plantão lançado', before);
-    d.setDate(d.getDate() + 1); $('sDate').value = ymd(d); shiftHint(); $('sDate').focus();
+  calSel = date;
+  if (more && added.length === 1) {
+    commit(msg, before);
+    d.setDate(d.getDate() + 1); $('sDate').value = ymd(d); stTouched = false; autoSt(); shiftHint(); $('sDate').focus();
     return;
   }
   $('shiftDlg').close();
-  commit(editShift ? 'Plantão atualizado' : 'Plantão lançado', before);
+  commit(msg, before);
 });
-$('shiftDel').onclick = () => {
+async function saveEst(hosp, value) {
+  const ym = $('sMonth').value;
+  if (!/^\d{4}-\d\d$/.test(ym)) { $('shiftErr').textContent = 'Escolha o mês.'; return; }
+  const x = editShift, other = S.shifts.find(y => Core.isEst(y) && y.hosp === hosp && ymOf(y.date) === ym && (!x || y.id !== x.id));
+  if (other && !await ask('Já existe uma estimativa', `${hospById(hosp).name} já tem estimativa de ${money(other.value)} em ${Core.ymLabel(ym)}. Substituir por ${money(value)}?`)) return;
+  const date = x && ymOf(x.date) === ym ? x.date : ym + '-01';
+  if (x) {
+    const ok = await guardReceived([x], 'alterar', () => [hosp, ym]); if (!ok || !ok.length) return;
+  }
   const before = snapshot();
-  S.shifts = S.shifts.filter(x => x.id !== editShift.id);
+  if (other) S.shifts = S.shifts.filter(y => y.id !== other.id);
+  if (x) {
+    const y = S.shifts.find(z => z.id === x.id);
+    Object.assign(y, { hosp, date, value, kind: 'est' });
+  } else S.shifts.push({ id: uid(), hosp, date, value, kind: 'est' });
   $('shiftDlg').close();
-  commit('Plantão excluído', before);
+  commit(x ? 'Estimativa atualizada' : 'Estimativa lançada', before);
+}
+async function saveEditShift(nv) {
+  const x = editShift, old = Core.shiftInfo(S, x), wasEst = Core.isEst(x);
+  // só o que mudou
+  const patch = {};
+  if (nv.hosp !== x.hosp) patch.hosp = nv.hosp;
+  if (nv.value !== x.value) patch.value = nv.value;
+  if (nv.start !== old.start) patch.start = nv.start;
+  if (nv.dur !== old.dur) patch.dur = nv.dur;
+  if (nv.st !== old.st) patch.st = nv.st;
+  const delta = Math.round((parseDate(nv.date) - parseDate(x.date)) / 864e5);
+  if (!Object.keys(patch).length && !delta && !wasEst) { $('shiftDlg').close(); return; }
+  let list = await seriesScope(x, 'alterar'); if (!list) return;
+  const moved = y => { if (y.id === x.id) return nv.date; if (!delta) return y.date; const d = parseDate(y.date); d.setDate(d.getDate() + delta); return ymd(d); };
+  list = await guardReceived(list, 'alterar', y => [patch.hosp || y.hosp, ymOf(moved(y))]); if (!list || !list.length) return;
+  const before = snapshot();
+  for (const z of list) {
+    const y = S.shifts.find(w => w.id === z.id);
+    const nd = moved(y);
+    Object.assign(y, patch);
+    if (nd !== y.date) y.date = nd;
+    if (y.id === x.id && wasEst) delete y.kind;
+  }
+  const ov = list.filter(z => Core.shiftOverlaps(S, S.shifts.find(w => w.id === z.id), [z.id]).length).length;
+  calSel = nv.date;
+  const d = parseDate(nv.date);
+  if (ymKey(d) !== ymKey(cur)) cur = new Date(d.getFullYear(), d.getMonth(), 1);
+  $('shiftDlg').close();
+  commit((list.length > 1 ? `${plt(list.length)} atualizados` : 'Plantão atualizado') + (ov ? ' · sobrepõe outro plantão' : ''), before);
+}
+$('shiftDel').onclick = async () => {
+  const x = editShift;
+  if (await deleteShift(x)) $('shiftDlg').close();
 };
 // recebimento
 let recvTx = null;
@@ -1409,7 +1720,8 @@ const KIND = { tx: 'Lançamento', goals: 'Meta', rec: 'Recorrente', cats: 'Categ
   invPaid: 'Fatura do cartão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
 const FIELD = { amount: 'valor', date: 'data', desc: 'descrição', status: 'situação', cat: 'categoria', card: 'cartão', n: 'parcelas', type: 'tipo',
   name: 'nome', budget: 'limite', color: 'cor', target: 'meta', saved: 'guardado', day: 'dia', done: 'meses lançados', end: 'fim', start: 'início',
-  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas' };
+  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas',
+  dur: 'duração', st: 'situação do plantão', series: 'repetição', kind: 'estimativa do mês', notEst: 'mantido como plantão' };
 function descItem(key, v) {
   if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';
   const nm = x => x.desc || catById(x.cat).name;
@@ -1576,12 +1888,14 @@ function startSync() {
 
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-prior],[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
+  const el = e.target.closest('[data-cday],[data-shdel],[data-prior],[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
   if (!el) return;
   const d = el.dataset;
   if ('prior' in d) { openPrior(); return; }
   if (d.recv) { const t = S.tx.find(x => x.id === d.recv); if ($('txDlg').open) $('txDlg').close(); if (t) openRecv(t); return; }
-  if ('newshift' in d) { openShift(); return; }
+  if (d.cday) { calSel = calSel === d.cday ? null : d.cday; renderShifts(); return; }
+  if (d.shdel) { const x = S.shifts.find(y => y.id === d.shdel); if (x) deleteShift(x); return; }
+  if ('newshift' in d) { openShift(null, d.newshift || null); return; }
   if (d.shift) { const x = S.shifts.find(y => y.id === d.shift); if (x) openShift(x); return; }
   if ('newhosp' in d) { openHosp(); return; }
   if (d.hosp) { const h = hospById(d.hosp); if (h) openHosp(h); return; }
