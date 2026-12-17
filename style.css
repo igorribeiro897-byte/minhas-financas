@@ -134,6 +134,10 @@ th:first-child,td:first-child{text-align:left}
 .toolbar input{flex:1 1 220px}
 input,textarea{font-size:16px;border:1.5px solid var(--line);background:var(--bg);border-radius:12px;padding:10px 12px;min-height:46px;width:100%}
 input:focus,textarea:focus{border-color:var(--em);outline:none}
+/* Datas: no iPhone o Safari dá ao campo uma largura mínima própria e centraliza o texto; aqui ele ocupa só a largura do cartão */
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=date]::-webkit-datetime-edit{padding:0}
 .seg{display:flex;background:var(--panel);border-radius:999px;padding:4px;gap:2px}
 .seg button,.seg label{border:0;background:none;border-radius:999px;padding:0 14px;min-height:38px;font-weight:600;cursor:pointer;display:grid;place-items:center;font-size:15px;flex:1}
 .seg button.on{background:var(--bg);box-shadow:0 1px 3px #0002}
@@ -194,7 +198,7 @@ input:focus,textarea:focus{border-color:var(--em);outline:none}
 dialog{border:0;padding:0;background:var(--bg);color:var(--ink);max-width:min(560px,100vw);width:100%}
 dialog::backdrop{background:#04140d99}
 .sheet{margin:auto auto 0;border-radius:22px 22px 0 0;max-height:94dvh}
-.sheet form{padding:18px 18px calc(18px + env(safe-area-inset-bottom));display:grid;gap:14px}
+.sheet form{padding:18px 18px calc(18px + env(safe-area-inset-bottom));display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
 @media(min-width:600px){.sheet{margin:auto;border-radius:22px}}
 .sheet.small{max-width:420px}
 .sheet-h{display:flex;justify-content:space-between;align-items:center}
@@ -202,7 +206,7 @@ dialog::backdrop{background:#04140d99}
 .sheet-f{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
 .sheet-f .btn:last-child{flex:1 1 160px}
 .big2 label{min-height:46px;font-size:16px}
-.fld{display:grid;gap:6px}
+.fld{display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 .fld>span{font-size:14px;font-weight:700;color:var(--mute)}
 .amt>div{display:flex;align-items:center;gap:8px;border-bottom:2px solid var(--line);padding-bottom:4px}
 .amt>div:focus-within{border-color:var(--em)}
@@ -251,7 +255,7 @@ dialog::backdrop{background:#04140d99}
 .tx .rc{display:inline-block;font-size:12px;font-weight:700;background:var(--panel);border-radius:6px;padding:0 6px;margin-left:4px}
 
 /* saldo inicial */
-.opform{display:grid;gap:12px}
+.opform{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 
 /* cartões */
 .nav a.rail{display:none}
