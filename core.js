@@ -1,7 +1,7 @@
 /* Lógica pura do app (sem DOM), usada no navegador e nos testes em Node. */
 (function (root) {
 'use strict';
-const SCHEMA = 2;
+const SCHEMA = 3;
 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -36,13 +36,82 @@ function migrate(input, today) {
     rec: (Array.isArray(d.rec) ? d.rec : []).filter(r => r && r.start && r.amount > 0)
       .map(r => ({ ...r, done: Array.isArray(r.done) ? r.done : [] })),
     cats: Array.isArray(d.cats) ? d.cats : [],
+    cards: (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.id && c.close >= 1 && c.close <= 31 && c.due >= 1 && c.due <= 31),
+    invPaid: d.invPaid && typeof d.invPaid === 'object' && !Array.isArray(d.invPaid) ? d.invPaid : {},
+    cardCap: isFinite(d.cardCap) && d.cardCap > 0 ? round2(Number(d.cardCap)) : 0,
     opening: d.opening && isFinite(d.opening.amount) ? { amount: round2(Number(d.opening.amount)), date: isDate(d.opening.date) ? d.opening.date : '' } : { amount: 0, date: '' }
   };
   if (from < 2 || out.tx.some(t => t.status !== 'pago' && t.status !== 'previsto')) {
     // v1 não tinha status: o que já passou foi pago, o que tem data futura fica previsto.
     out.tx.forEach(t => { if (t.status !== 'pago' && t.status !== 'previsto') t.status = t.date <= today ? 'pago' : 'previsto'; });
   }
+  out.tx.forEach(t => { if (t.card) { t.n = Math.max(1, Math.min(48, Math.round(Number(t.n) || 1))); t.status = 'pago'; } });
   return out;
+}
+
+/* ---------- cartões e faturas ---------- */
+const dayIn = (ym, day) => `${ym}-${pad(Math.min(day, lastDay(ym)))}`;
+// Mês de fechamento da fatura que recebe uma compra feita em `date`.
+// Compra antes do dia de fechamento entra na fatura que fecha no mesmo mês; no dia do fechamento ou depois, na seguinte.
+function closeYmOf(card, date) {
+  const ym = date.slice(0, 7);
+  return date < dayIn(ym, card.close) ? ym : addYm(ym, 1);
+}
+// A fatura é identificada pelo mês de vencimento.
+const dueYmOfClose = (card, closeYm) => card.due > card.close ? closeYm : addYm(closeYm, 1);
+const closeYmOfDue = (card, dueYm) => card.due > card.close ? dueYm : addYm(dueYm, -1);
+function invoiceDates(card, dueYm) {
+  return { closeDate: dayIn(closeYmOfDue(card, dueYm), card.close), dueDate: dayIn(dueYm, card.due) };
+}
+// Divide em parcelas; os centavos que sobram ficam na primeira.
+function splitInstallments(total, n) {
+  n = Math.max(1, n | 0);
+  const cents = Math.round(total * 100), base = Math.floor(cents / n);
+  return Array.from({ length: n }, (_, i) => (i === 0 ? cents - base * (n - 1) : base) / 100);
+}
+const invKey = (cardId, dueYm) => cardId + '|' + dueYm;
+const cardOf = (S, t) => t.card && (S.cards || []).find(c => c.id === t.card);
+// Todas as parcelas de todas as compras no cartão, já na fatura certa.
+function cardItems(S) {
+  const out = [];
+  for (const t of S.tx) {
+    const card = cardOf(S, t);
+    if (!card || t.type !== 'out') continue;
+    const n = t.n || 1, parts = splitInstallments(t.amount, n), c0 = closeYmOf(card, t.date);
+    parts.forEach((amount, k) => {
+      const dueYm = dueYmOfClose(card, addYm(c0, k));
+      out.push({ key: invKey(card.id, dueYm), cardId: card.id, dueYm, tx: t, k: k + 1, n, amount });
+    });
+  }
+  return out;
+}
+// Faturas que vencem em `dueYm`, uma por cartão cadastrado (mesmo vazia).
+function invoicesFor(S, dueYm, today) {
+  const items = cardItems(S).filter(i => i.dueYm === dueYm);
+  return (S.cards || []).map(card => {
+    const its = items.filter(i => i.cardId === card.id).sort((a, b) => a.tx.date.localeCompare(b.tx.date));
+    const { closeDate, dueDate } = invoiceDates(card, dueYm);
+    const key = invKey(card.id, dueYm), paidOn = (S.invPaid || {})[key] || '';
+    const total = round2(its.reduce((a, i) => a + i.amount, 0));
+    let state = 'aberta';
+    if (paidOn) state = 'paga';
+    else if (today && today > dueDate) state = 'vencida';
+    else if (today && today >= closeDate) state = 'fechada';
+    return { key, card, dueYm, closeDate, dueDate, items: its, total, paid: !!paidOn, paidOn, state };
+  });
+}
+// Total de compras novas no cartão (pela data da compra, valor cheio), somando todos os cartões.
+function cardSpend(S, ym) {
+  return round2(S.tx.reduce((a, t) => a + (cardOf(S, t) && t.type === 'out' && t.date.slice(0, 7) === ym ? t.amount : 0), 0));
+}
+// Faturas pagas, com o valor e a data em que saem do saldo (o vencimento).
+function paidInvoices(S) {
+  const tot = {};
+  for (const i of cardItems(S)) if ((S.invPaid || {})[i.key]) tot[i.key] = (tot[i.key] || 0) + i.amount;
+  return Object.entries(tot).map(([key, total]) => {
+    const [cardId, dueYm] = key.split('|'), card = S.cards.find(c => c.id === cardId);
+    return { key, total: round2(total), date: invoiceDates(card, dueYm).dueDate };
+  });
 }
 
 /* ---------- saldos ---------- */
@@ -52,9 +121,11 @@ function accountBalance(S, until) {
   let v = (S.opening && S.opening.amount) || 0;
   if (from && until < from) return null;
   for (const t of S.tx) {
+    if (cardOf(S, t)) continue; // compra no cartão só sai do saldo pela fatura
     if (t.status !== 'pago' || t.date > until || (from && t.date < from)) continue;
     v += t.type === 'in' ? t.amount : -t.amount;
   }
+  for (const f of paidInvoices(S)) if (f.date <= until && (!from || f.date >= from)) v -= f.total;
   return round2(v);
 }
 // Totais do mês (competência): conta pagos e previstos; pendIn/pendOut são os previstos ainda não pagos.
@@ -80,6 +151,7 @@ function recTx(S, r, ym, opts) {
   opts = opts || {};
   r.done.push(ym);
   const t = { id: (opts.id || uid)(), at: Date.now(), type: r.type, amount: r.amount, desc: recDesc(r, ym, opts.catName), cat: r.cat, date: recDate(r, ym), rec: r.id, status: 'pago' };
+  if (r.card) { t.card = r.card; t.n = 1; }
   S.tx.push(t);
   return t;
 }
@@ -96,7 +168,7 @@ const pendingFor = (S, ym) => S.rec.filter(r => recActive(r, ym) && !r.done.incl
   .map(r => ({ r, ym, date: recDate(r, ym) })).sort((a, b) => a.date.localeCompare(b.date));
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

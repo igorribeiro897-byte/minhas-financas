@@ -1,5 +1,5 @@
 {
-const KEY = 'financas.v2', OLD_KEY = 'financas.v1';
+const KEY = 'financas.dados', LEGACY = ['financas.v2', 'financas.v1'];
 const { pad, ymd, ymKey, parseDate, addYm, parseMoney, uid } = Core;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -17,7 +17,7 @@ const DEF_CATS = [
   ['Salário','in',5],['Freelance','in',0],['Investimentos','in',6],['Outros','in',8]
 ];
 function freshState() {
-  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' },
+  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' }, cards:[], invPaid:{}, cardCap:0,
     cats: DEF_CATS.map(([name,type,color]) => ({ id: type + '-' + name.toLowerCase().normalize('NFD').replace(/[^a-z]/g,''), name, type, color })) };
 }
 function sampleState() {
@@ -63,6 +63,13 @@ function sampleState() {
   });
   const ps = ymKey(new Date(Y, M - 2, 1));
   s.rec.push({ id: uid(), type: 'out', cat: 'out-compras', day: 15, desc: 'Celular novo', amount: 189.9, start: ps, n: 10, end: addYm(ps, 9), done: [] });
+  s.cards = [{ id: 'cartao-1', name: 'Cartão principal', close: 3, due: 10, color: 6 }];
+  s.cardCap = 1500;
+  s.tx.forEach(t => { if (['Restaurante', 'Aplicativo de corrida', 'Streaming e cinema', 'Roupas'].includes(t.desc)) { t.card = 'cartao-1'; t.n = 1; } });
+  const tvd = ymd(new Date(Y, M - 3, 22));
+  s.tx.push({ id: uid(), type: 'out', cat: 'out-compras', amount: 1800, desc: 'TV nova', date: tvd, at: Date.now(), status: 'pago', card: 'cartao-1', n: 6 });
+  const td = ymd(now);
+  Core.cardItems(s).forEach(i => { const due = Core.invoiceDates(s.cards[0], i.dueYm).dueDate; if (due < td) s.invPaid[i.key] = due; });
   const B = { moradia:1800, alimentacao:1200, transporte:350, saude:250, lazer:150, educacao:200, compras:400, contas:400 };
   s.cats.forEach(c => { const k = c.id.slice(4); if (c.type === 'out' && B[k]) c.budget = B[k]; });
   return s;
@@ -72,24 +79,23 @@ const fill = s => { if (!s.cats.length) s.cats = freshState().cats; return s; };
 const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } };
 let migratedNow = false;
-// Ordem: formato novo (v2) → formato antigo (v1, migrado com cópia guardada) → dados de exemplo.
+// Procura os dados na chave atual e depois nas antigas. Antes de migrar de uma versão antiga,
+// guarda uma cópia intacta em financas.copia.v<versão> (sem sobrescrever uma cópia que já exista).
 function load() {
   const t = today();
-  const raw = lsGet(KEY);
-  if (raw) {
-    try { const d = JSON.parse(raw); if (d && Array.isArray(d.tx)) return fill(Core.migrate(d, t)); } catch (e) {}
-    if (!lsGet(KEY + '.ilegivel')) lsSet(KEY + '.ilegivel', raw);
-  }
-  const raw1 = lsGet(OLD_KEY);
-  if (raw1) {
-    try {
-      const d = JSON.parse(raw1);
-      if (d && Array.isArray(d.tx)) {
-        if (!lsGet(OLD_KEY + '.copia')) lsSet(OLD_KEY + '.copia', raw1);
-        migratedNow = true;
-        return fill(Core.migrate(d, t));
-      }
-    } catch (e) {}
+  for (const k of [KEY, ...LEGACY]) {
+    const raw = lsGet(k);
+    if (!raw) continue;
+    let d;
+    try { d = JSON.parse(raw); } catch (e) { if (!lsGet(k + '.ilegivel')) lsSet(k + '.ilegivel', raw); continue; }
+    if (!d || !Array.isArray(d.tx)) continue;
+    const from = Number(d.v) || 1;
+    if (from < Core.SCHEMA || k !== KEY) {
+      const copy = 'financas.copia.v' + from;
+      if (!lsGet(copy)) lsSet(copy, raw);
+      migratedNow = true;
+    }
+    return fill(Core.migrate(d, t));
   }
   return sampleState();
 }
@@ -104,6 +110,9 @@ if (migratedNow) save();
 let cur = new Date(); cur.setDate(1);
 let filter = 'all', query = '';
 
+const cardById = id => (S.cards || []).find(c => c.id === id);
+const dm = s => { const d = parseDate(s); return `${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)}`; };
+const INV_LABEL = { aberta: 'Aberta', fechada: 'Fechada', vencida: 'Vencida', paga: 'Paga' };
 const catById = id => S.cats.find(c => c.id === id) || { id, name: 'Sem categoria', color: 8, type: 'out' };
 const col = i => `var(--c${Math.max(0, Math.min(8, i | 0))})`;
 const monthTx = d => { const k = ymKey(d); return S.tx.filter(t => t.date.slice(0,7) === k); };
@@ -173,7 +182,7 @@ function render() {
   $('monthLbl').textContent = cap(MESES[cur.getMonth()]) + (cur.getFullYear() !== new Date().getFullYear() ? ' ' + cur.getFullYear() : '');
   $('sample').hidden = !S.sample;
   if (genRecurring()) save();
-  renderHome(); renderBudgets(); renderTx(); renderGoals(); renderSettings();
+  renderHome(); renderBudgets(); renderInvoices(); renderTx(); renderGoals(); renderSettings();
 }
 
 function renderHome() {
@@ -194,6 +203,8 @@ function renderHome() {
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
   const lines = [];
   if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
+  const invDue = Core.invoicesFor(S, ymKey(cur), today()).filter(f => !f.paid && f.total > 0);
+  if (invDue.length) lines.push(`Faturas de cartão a pagar neste mês: ${money(invDue.reduce((a, f) => a + f.total, 0))}.`);
   if (pend.length) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
   $('hProj').textContent = lines.join(' ');
   const pct = inc ? Math.min(100, out / inc * 100) : (out ? 100 : 0);
@@ -248,10 +259,50 @@ function txItem(t) {
   const prev = t.status === 'previsto';
   return `<li class="tx${prev ? ' plan' : ''}" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}${prev ? `<span class="rc">${t.type === 'in' ? 'a receber' : 'a pagar'}</span>` : ''}</div></span>
+    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}${prev ? `<span class="rc">${t.type === 'in' ? 'a receber' : 'a pagar'}</span>` : ''}${cardById(t.card) ? `<span class="rc">${esc(cardById(t.card).name)}${t.n > 1 ? ' · ' + t.n + 'x' : ''}</span>` : ''}</div></span>
     <span class="a ${prev ? '' : t.type}">${t.type === 'in' ? '+' : '−'} ${esc(money(t.amount))}</span>
     ${prev ? `<button type="button" class="btn sm ghost" data-pay="${esc(t.id)}" aria-label="Marcar ${esc(t.desc || c.name)} como ${t.type === 'in' ? 'recebido' : 'pago'}">${t.type === 'in' ? 'Recebi' : 'Paguei'}</button>` : ''}
   </li>`;
+}
+
+function invoiceRow(i) {
+  const t = i.tx, c = catById(t.cat);
+  return `<li class="tx" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
+    <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
+    <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · compra em ${dm(t.date)}</div></span>
+    <span class="a">− ${esc(money(i.amount))}</span></li>`;
+}
+function renderInvoices() {
+  const ym = ymKey(cur), invs = Core.invoicesFor(S, ym, today());
+  const mes = MESES[cur.getMonth()];
+  // home
+  $('homeInv').innerHTML = !S.cards.length
+    ? `<div class="empty">Cadastre seus cartões para ver as faturas de cada mês.<br><button type="button" class="btn sm em" data-newcard>Cadastrar cartão</button></div>`
+    : invs.map(f => `<div class="minv"><b>${esc(f.card.name)}</b><span class="v">${esc(money(f.total))}</span>
+        <span class="m ${f.state}">${INV_LABEL[f.state]} · vence ${dm(f.dueDate)}</span></div>`).join('');
+  // teto
+  if (S.cardCap > 0) {
+    const sp = Core.cardSpend(S, ym), st = budStatus(sp, S.cardCap);
+    $('capBox').innerHTML = `<article class="card cap"><h2>Compras novas no cartão em ${mes}</h2>
+      <div class="bd ${st.cls}"><span class="n">Todos os cartões</span><span class="v">${esc(money(sp))} <small>/ ${esc(money(S.cardCap))}</small></span>
+      <span class="b" role="progressbar" aria-label="Teto de compras no cartão" aria-valuenow="${Math.round(st.p)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, st.p).toFixed(1)}%"></i></span>
+      <span class="s">${st.icon}${esc(st.txt)} · ${Math.round(st.p)}%</span></div></article>`;
+  } else $('capBox').innerHTML = S.cards.length ? `<p class="hint cap">Defina um teto mensal de compras no cartão em <a href="#ajustes" class="link">Ajustes</a>.</p>` : '';
+  if (!S.cards.length) {
+    $('invHint').textContent = '';
+    $('invList').innerHTML = `<div class="card empty">Nenhum cartão cadastrado. Cadastre o dia de fechamento e de vencimento de cada cartão para o app montar as faturas.<br><button type="button" class="btn sm em" data-newcard>Cadastrar cartão</button></div>`;
+    return;
+  }
+  const tot = invs.reduce((a, f) => a + f.total, 0), open = invs.filter(f => !f.paid).reduce((a, f) => a + f.total, 0);
+  $('invHint').textContent = `Faturas que vencem em ${mes}: ${money(tot)}` + (open && open !== tot ? ` · ${money(open)} a pagar` : '');
+  $('invList').innerHTML = invs.map(f => `<article class="card goal inv">
+    <div class="t"><span class="nm">${esc(f.card.name)}</span><span class="st ${f.state}">${f.state === 'vencida' ? ICON_OVER.replace('<svg', '<svg style="width:14px;height:14px;vertical-align:-2px"') + ' ' : ''}${INV_LABEL[f.state]}</span></div>
+    <p class="left">${esc(money(f.total))}<small>Fecha em ${dm(f.closeDate)} · vence em ${dm(f.dueDate)}${f.paid ? ' · paga' : ''}</small></p>
+    ${f.total > 0 || f.paid ? `<div class="acts">${f.paid
+      ? `<button type="button" class="btn sm ghost" data-invpay="${esc(f.key)}">Desmarcar pagamento</button>`
+      : `<button type="button" class="btn sm em" data-invpay="${esc(f.key)}">Marcar como paga</button>`}</div>` : ''}
+    ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
+  </article>`).join('');
 }
 
 function renderTx() {
@@ -315,6 +366,11 @@ function renderGoals() {
 }
 
 function renderSettings() {
+  $('cardList').innerHTML = S.cards.length ? S.cards.map(c => `<li class="tx" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="Editar ${esc(c.name)}">
+    <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
+    <span><div class="d">${esc(c.name)}</div><div class="m">Fecha dia ${c.close} · vence dia ${c.due}</div></span><span></span></li>`).join('')
+    : '<li class="empty">Nenhum cartão ainda.</li>';
+  if (document.activeElement !== $('capIn')) $('capIn').value = S.cardCap ? fmtInput(S.cardCap) : '';
   if (!$('opForm').contains(document.activeElement)) {
     const o = S.opening || { amount: 0, date: '' };
     $('opAmt').value = o.amount ? fmtInput(Math.abs(o.amount)) : '';
@@ -340,7 +396,7 @@ function renderSettings() {
 }
 
 /* ---------- navigation ---------- */
-const VIEWS = ['inicio', 'lancamentos', 'metas', 'ajustes'];
+const VIEWS = ['inicio', 'lancamentos', 'faturas', 'metas', 'ajustes'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
   VIEWS.forEach(x => $('v-' + x).hidden = x !== v);
@@ -401,6 +457,43 @@ function drawCatChips() {
   $('fCats').innerHTML = cats.map(c => `<button type="button" data-cat="${esc(c.id)}" class="${c.id === pickCat ? 'on' : ''}" aria-pressed="${c.id === pickCat}"><i class="dot" style="background:${col(c.color)}"></i>${esc(c.name)}</button>`).join('');
   drawBudHint();
 }
+let pickCard = '';
+function drawPay() {
+  const show = txType() === 'out' && S.cards.length > 0 && !editRec;
+  $('payW').hidden = !show;
+  if (!show) pickCard = '';
+  if (pickCard && !cardById(pickCard)) pickCard = '';
+  const opts = [['', 'Conta / dinheiro']].concat(S.cards.map(c => [c.id, c.name]));
+  $('fPay').innerHTML = opts.map(([id, name]) => `<button type="button" data-pm="${esc(id)}" class="${id === pickCard ? 'on' : ''}" aria-pressed="${id === pickCard}">${esc(name)}</button>`).join('');
+  const onCard = !!pickCard;
+  $('parcW').hidden = !onCard;
+  if (!editRec) $('stW').hidden = onCard;
+  $('fRepL').textContent = onCard ? 'Repetir todo mês (assinatura no cartão)' : 'Repetir todo mês';
+  $('repNW').hidden = editRec ? false : onCard || !$('fRep').checked;
+  drawCardHint();
+}
+function drawCardHint() {
+  const el = $('fCardHint'); el.className = 'hint'; el.textContent = '';
+  const card = cardById(pickCard), date = $('fDate').value;
+  if (!card || !date) return;
+  const n = Math.max(1, Math.round(Number($('fParc').value) || 1)), v = parseMoney($('fAmt').value);
+  const due = Core.invoiceDates(card, Core.dueYmOfClose(card, Core.closeYmOf(card, date)));
+  const parts = v > 0 ? Core.splitInstallments(v, n) : [];
+  let txt = `Entra na fatura que fecha em ${dm(due.closeDate)} e vence em ${dm(due.dueDate)}.`;
+  if (n > 1) txt += ` ${n}x${parts.length ? ' de ' + money(parts[n - 1]) + (parts[0] !== parts[n - 1] ? ` (1ª de ${money(parts[0])})` : '') : ''}, uma por fatura a partir desta.`;
+  if (S.cardCap > 0) {
+    const ym = date.slice(0, 7);
+    let sp = Core.cardSpend(S, ym);
+    if (editTx && cardById(editTx.card) && editTx.date.slice(0, 7) === ym) sp -= editTx.amount;
+    const after = sp + (v > 0 ? v : 0), left = S.cardCap - after;
+    txt += left >= 0 ? ` Teto do mês: restam ${money(left)} de ${money(S.cardCap)}.` : ` Passa ${money(-left)} do teto mensal de ${money(S.cardCap)}.`;
+    if (left < 0) el.classList.add('over'); else if (after / S.cardCap >= .8) el.classList.add('warn');
+  }
+  el.textContent = txt;
+}
+$('fPay').addEventListener('click', e => { const b = e.target.closest('[data-pm]'); if (b) { pickCard = b.dataset.pm; drawPay(); } });
+['fAmt', 'fDate', 'fParc'].forEach(id => $(id).addEventListener('input', drawCardHint));
+['tIn', 'tOut'].forEach(id => $(id).addEventListener('change', drawPay));
 let statusTouched = false;
 function statusLabels() {
   const inc = txType() === 'in';
@@ -413,11 +506,12 @@ $('fDate').addEventListener('input', () => { if (!statusTouched && $('fDate').va
 ['tIn', 'tOut'].forEach(id => $(id).addEventListener('change', statusLabels));
 function setRecMode(on) {
   $('stW').hidden = on;
+  if (on) { $('payW').hidden = true; $('parcW').hidden = true; $('fCardHint').textContent = ''; }
   $('fDateW').hidden = on; $('fDate').required = !on;
   $('fDayW').hidden = !on; $('fDay').required = on;
   $('fRep').closest('.chk').hidden = on;
 }
-$('fRep').addEventListener('change', () => { $('repNW').hidden = !$('fRep').checked; });
+$('fRep').addEventListener('change', () => { $('repNW').hidden = !$('fRep').checked || !!pickCard; });
 function openRec(r) {
   editTx = null; editRec = r;
   setRecMode(true);
@@ -429,6 +523,7 @@ function openRec(r) {
   $('fRecNote').textContent = 'As mudanças valem para os próximos meses. Lançamentos já feitos não mudam.';
   pickCat = r.cat;
   $('txDel').hidden = false; $('txDel').textContent = 'Parar de repetir'; $('txErr').textContent = '';
+  pickCard = '';
   statusLabels();
   drawCatChips();
   $('txDlg').showModal();
@@ -448,11 +543,14 @@ function openTx(t, type) {
   const isNow = ymKey(cur) === ymKey(new Date());
   $('fDate').value = t ? t.date : (isNow ? today() : ymd(cur));
   statusTouched = !!t;
+  pickCard = t && cardById(t.card) ? t.card : '';
+  $('fParc').value = t && t.n ? t.n : 1;
   setStatus(t ? t.status : Core.defaultStatus($('fDate').value, today()));
   statusLabels();
   pickCat = t ? t.cat : null;
   $('txDel').hidden = !t; $('txErr').textContent = '';
   drawCatChips();
+  drawPay();
   $('txDlg').showModal();
   if (!t && matchMedia('(pointer:fine)').matches) $('fAmt').focus();
 }
@@ -464,7 +562,11 @@ $('txForm').addEventListener('submit', e => {
   const amount = parseMoney($('fAmt').value), date = $('fDate').value;
   if (!(amount > 0)) { $('txErr').textContent = 'Informe um valor maior que zero.'; $('fAmt').focus(); return; }
   if (!pickCat) { $('txErr').textContent = 'Escolha uma categoria.'; return; }
-  const nRaw = $('fRepN').value.trim(), n = nRaw ? Math.round(Number(nRaw)) : 0;
+  const onCard = !editRec && txType() === 'out' && !!cardById(pickCard);
+  const nRaw = onCard ? '' : $('fRepN').value.trim(), n = nRaw ? Math.round(Number(nRaw)) : 0;
+  const parc = onCard ? Math.round(Number($('fParc').value) || 1) : 1;
+  if (onCard && !(parc >= 1 && parc <= 48)) { $('txErr').textContent = 'Parcelas entre 1 e 48.'; return; }
+  if (onCard && parc > 1 && $('fRep').checked) { $('txErr').textContent = 'Escolha parcelas ou repetir todo mês, não os dois.'; return; }
   if ($('fRep').checked && nRaw && !(n >= 2 && n <= 120)) { $('txErr').textContent = 'Número de vezes entre 2 e 120, ou deixe vazio.'; return; }
   if (editRec) {
     const day = Math.round(Number($('fDay').value));
@@ -477,14 +579,17 @@ $('txForm').addEventListener('submit', e => {
   }
   if (!date) { $('txErr').textContent = 'Escolha a data.'; return; }
   const before = snapshot();
-  const data = { type: txType(), amount, desc: $('fDesc').value.trim(), cat: pickCat, date, status: $('sPrev').checked ? 'previsto' : 'pago' };
+  const data = { type: txType(), amount, desc: $('fDesc').value.trim(), cat: pickCat, date, status: onCard ? 'pago' : ($('sPrev').checked ? 'previsto' : 'pago') };
+  if (onCard) { data.card = pickCard; data.n = parc; }
   let tx;
   if (editTx) tx = Object.assign(S.tx.find(t => t.id === editTx.id) || {}, data);
   else S.tx.push(tx = { id: uid(), at: Date.now(), ...data });
-  let msg = editTx ? 'Lançamento atualizado' : (data.type === 'in' ? 'Receita lançada' : 'Despesa lançada');
+  if (!onCard) { delete tx.card; delete tx.n; }
+  let msg = editTx ? 'Lançamento atualizado' : (data.type === 'in' ? 'Receita lançada' : onCard ? `Compra no cartão lançada${parc > 1 ? ` em ${parc}x` : ''}` : 'Despesa lançada');
   if ($('fRep').checked && !tx.rec) {
     const ym = date.slice(0, 7);
     const r = { id: uid(), type: data.type, amount, desc: data.desc, cat: pickCat, day: parseDate(date).getDate(), start: ym, n, end: n ? addYm(ym, n - 1) : '', done: [ym] };
+    if (onCard) r.card = pickCard;
     S.rec.push(r); tx.rec = r.id;
     if (n) tx.desc = recDesc(r, ym);
     const extra = genRecurring();
@@ -563,6 +668,39 @@ $('depForm').addEventListener('submit', e => {
   commit(sub ? 'Valor retirado da meta' : (g.saved >= g.target ? 'Meta atingida!' : 'Dinheiro guardado'), before);
 });
 
+/* ---------- cartões ---------- */
+let editCard = null;
+function openCard(c) {
+  editCard = c || null;
+  $('cardTitle').textContent = c ? 'Editar cartão' : 'Novo cartão';
+  $('cName').value = c ? c.name : ''; $('cClose').value = c ? c.close : ''; $('cDue').value = c ? c.due : '';
+  $('cardDel').hidden = !c; $('cardErr').textContent = '';
+  $('cardDlg').showModal();
+}
+$('cardForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('cName').value.trim(), close = Math.round(Number($('cClose').value)), due = Math.round(Number($('cDue').value));
+  if (!name) { $('cardErr').textContent = 'Dê um nome ao cartão.'; return; }
+  if (!(close >= 1 && close <= 31 && due >= 1 && due <= 31)) { $('cardErr').textContent = 'Dias entre 1 e 31.'; return; }
+  if (close === due) { $('cardErr').textContent = 'Fechamento e vencimento não podem ser no mesmo dia.'; return; }
+  const before = snapshot();
+  if (editCard) Object.assign(S.cards.find(c => c.id === editCard.id), { name, close, due });
+  else {
+    const used = S.cards.map(c => c.color);
+    S.cards.push({ id: 'cartao-' + uid(), name, close, due, color: [6, 0, 1, 4, 2, 3, 5, 7].find(i => !used.includes(i)) ?? 8 });
+  }
+  $('cardDlg').close();
+  commit(editCard ? 'Cartão atualizado' : 'Cartão cadastrado', before);
+});
+$('cardDel').onclick = async () => {
+  const c = editCard, nTx = S.tx.filter(t => t.card === c.id).length;
+  $('cardDlg').close();
+  if (nTx && !await ask(`Excluir “${c.name}”?`, `${nTx} compra${nTx > 1 ? 's' : ''} deste cartão continua${nTx > 1 ? 'm' : ''} como despesa, mas passa${nTx > 1 ? 'm' : ''} a sair do saldo na data da compra.`)) return;
+  const before = snapshot();
+  S.cards = S.cards.filter(x => x.id !== c.id);
+  commit('Cartão excluído', before);
+};
+
 /* ---------- settings ---------- */
 document.querySelectorAll('.addcat').forEach(f => f.addEventListener('submit', e => {
   e.preventDefault();
@@ -576,6 +714,12 @@ document.querySelectorAll('.addcat').forEach(f => f.addEventListener('submit', e
   commit('Categoria adicionada');
 }));
 document.addEventListener('change', e => {
+  if (e.target.id === 'capIn') {
+    const raw = e.target.value.trim(), v = raw ? parseMoney(raw) : 0;
+    if (!(v >= 0)) { e.target.value = S.cardCap ? fmtInput(S.cardCap) : ''; toast('Valor inválido'); return; }
+    S.cardCap = v; commit(v ? `Teto de compras no cartão: ${money(v)} por mês` : 'Sem teto de compras no cartão');
+    return;
+  }
   const bid = e.target.dataset?.budget;
   if (bid) {
     const c = S.cats.find(x => x.id === bid), raw = e.target.value.trim(), v = raw ? parseMoney(raw) : 0;
@@ -638,9 +782,16 @@ $('loadSample').onclick = async () => {
 
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
+  const el = e.target.closest('[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
   if (!el) return;
   const d = el.dataset;
+  if (d.invpay) {
+    const before = snapshot(), was = S.invPaid[d.invpay];
+    if (was) delete S.invPaid[d.invpay]; else S.invPaid[d.invpay] = today();
+    commit(was ? 'Pagamento desmarcado' : 'Fatura marcada como paga', before); return;
+  }
+  if ('newcard' in d) { openCard(); return; }
+  if (d.card) { const c = cardById(d.card); if (c) openCard(c); return; }
   if (d.pay) {
     const t = S.tx.find(x => x.id === d.pay); if (!t) return;
     const before = snapshot(); t.status = 'pago';
@@ -668,7 +819,7 @@ document.addEventListener('click', async e => {
   else if (d.m) { const [y, m] = d.m.split('-').map(Number); cur = new Date(y, m - 1, 1); render(); }
 });
 document.addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tx],[data-rec]')) { e.preventDefault(); e.target.click(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tx],[data-rec],[data-card]')) { e.preventDefault(); e.target.click(); }
 });
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
 $('q').addEventListener('input', e => { query = e.target.value; renderTx(); });

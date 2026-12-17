@@ -252,3 +252,22 @@ dialog::backdrop{background:#04140d99}
 
 /* saldo inicial */
 .opform{display:grid;gap:12px}
+
+/* cartões */
+.nav a.rail{display:none}
+@media(min-width:820px){.nav a.rail{display:flex}}
+.row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#fCardHint:empty{display:none}
+#fCardHint.warn{color:var(--warn);font-weight:700}#fCardHint.over{color:var(--red);font-weight:700}
+.inv .st{border-radius:99px;padding:2px 10px;font-size:13px;font-weight:700;white-space:nowrap;background:var(--panel)}
+.inv .st.paga{background:var(--em);color:var(--em-ink)}
+.inv .st.vencida{background:var(--pink);color:var(--red)}
+.inv .left{font-size:30px}
+.inv details summary{cursor:pointer;font-size:14px;color:var(--mute);min-height:32px}
+.inv .txlist .tx{min-height:52px;padding:8px 4px}
+.cap{margin-bottom:16px}
+.minv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:15px}
+.minv:last-child{border-bottom:0}
+.minv b{font-weight:700}.minv .v{font-weight:700;text-align:right;white-space:nowrap}
+.minv .m{grid-column:1/-1;font-size:13px;color:var(--mute)}
+.minv .m.vencida{color:var(--red);font-weight:700}
