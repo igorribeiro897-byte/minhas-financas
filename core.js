@@ -37,7 +37,8 @@ function migrate(input, today) {
     rec: (Array.isArray(d.rec) ? d.rec : []).filter(r => r && r.start && r.amount > 0)
       .map(r => ({ ...r, done: Array.isArray(r.done) ? r.done : [] })),
     cats: Array.isArray(d.cats) ? d.cats : [],
-    cards: (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.id && c.close >= 1 && c.close <= 31 && c.due >= 1 && c.due <= 31),
+    cards: (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.id && c.close >= 1 && c.close <= 31 && c.due >= 1 && c.due <= 31)
+      .map(c => { if (c.prior === undefined) return c; const p = cleanPrior(c.prior); const o = { ...c }; if (Object.keys(p).length) o.prior = p; else delete o.prior; return o; }),
     invPaid: d.invPaid && typeof d.invPaid === 'object' && !Array.isArray(d.invPaid) ? d.invPaid : {},
     hospitals: (Array.isArray(d.hospitals) ? d.hospitals : []).filter(h => h && h.id && h.name && h.payDay >= 1 && h.payDay <= 31)
       .map(h => ({ ...h, value: round2(Number(h.value) || 0), delay: Math.max(0, Math.round(Number(h.delay) || 0)) })),
@@ -90,6 +91,26 @@ function cardItems(S) {
   }
   return out;
 }
+/* Parcelas já contratadas: compras parceladas de antes do app. Ficam dentro do cartão,
+   em card.prior = { 'AAAA-MM' (mês de vencimento da fatura): valor total das parcelas nessa fatura }.
+   Entram na fatura e no saldo (quando a fatura é paga ou vence); não são lançamentos,
+   então não contam no teto de compras novas nem nos gastos do mês. */
+const isYm = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
+function cleanPrior(p) {
+  const out = {};
+  if (p && typeof p === 'object' && !Array.isArray(p))
+    for (const k of Object.keys(p).sort()) { const v = round2(Number(p[k])); if (isYm(k) && isFinite(v) && v > 0) out[k] = v; }
+  return out;
+}
+const priorOf = card => (card && card.prior && typeof card.prior === 'object') ? card.prior : {};
+// Total de cada fatura (compras lançadas + parcelas já contratadas), por chave cartão|mês de vencimento.
+function invoiceTotals(S) {
+  const tot = {};
+  const add = (cardId, dueYm, v) => { const key = invKey(cardId, dueYm); (tot[key] = tot[key] || { key, cardId, dueYm, total: 0 }).total += v; };
+  for (const i of cardItems(S)) add(i.cardId, i.dueYm, i.amount);
+  for (const c of S.cards || []) for (const [ym, v] of Object.entries(priorOf(c))) if (isYm(ym) && v > 0) add(c.id, ym, v);
+  return Object.values(tot).map(x => ({ ...x, total: round2(x.total) }));
+}
 // Faturas que vencem em `dueYm`, uma por cartão cadastrado (mesmo vazia).
 function invoicesFor(S, dueYm, today) {
   const items = cardItems(S).filter(i => i.dueYm === dueYm);
@@ -97,12 +118,13 @@ function invoicesFor(S, dueYm, today) {
     const its = items.filter(i => i.cardId === card.id).sort((a, b) => a.tx.date.localeCompare(b.tx.date));
     const { closeDate, dueDate } = invoiceDates(card, dueYm);
     const key = invKey(card.id, dueYm), paidOn = (S.invPaid || {})[key] || '';
-    const total = round2(its.reduce((a, i) => a + i.amount, 0));
+    const prior = round2(Number(priorOf(card)[dueYm]) || 0);
+    const total = round2(its.reduce((a, i) => a + i.amount, 0) + prior);
     let state = 'aberta';
     if (paidOn) state = 'paga';
     else if (today && today > dueDate) state = 'vencida';
     else if (today && today >= closeDate) state = 'fechada';
-    return { key, card, dueYm, closeDate, dueDate, items: its, total, paid: !!paidOn, paidOn, state };
+    return { key, card, dueYm, closeDate, dueDate, items: its, prior, total, paid: !!paidOn, paidOn, state };
   });
 }
 // Total de compras novas no cartão (pela data da compra, valor cheio), somando todos os cartões.
@@ -111,11 +133,9 @@ function cardSpend(S, ym) {
 }
 // Faturas pagas, com o valor e a data em que saem do saldo (o vencimento).
 function paidInvoices(S) {
-  const tot = {};
-  for (const i of cardItems(S)) if ((S.invPaid || {})[i.key]) tot[i.key] = (tot[i.key] || 0) + i.amount;
-  return Object.entries(tot).map(([key, total]) => {
-    const [cardId, dueYm] = key.split('|'), card = S.cards.find(c => c.id === cardId);
-    return { key, total: round2(total), date: invoiceDates(card, dueYm).dueDate };
+  return invoiceTotals(S).filter(x => (S.invPaid || {})[x.key]).map(x => {
+    const card = S.cards.find(c => c.id === x.cardId);
+    return { key: x.key, total: x.total, date: invoiceDates(card, x.dueYm).dueDate };
   });
 }
 
@@ -253,7 +273,7 @@ function projection(S, today, opts) {
     add(t.date, t.type === 'in' ? t.amount : -t.amount);
   }
   const inv = {};
-  for (const i of cardItems(V)) inv[i.key] = (inv[i.key] || 0) + i.amount;
+  for (const x of invoiceTotals(V)) inv[x.key] = x.total;
   for (const [key, total] of Object.entries(inv)) {
     const [cardId, dueYm] = key.split('|'), card = V.cards.find(c => c.id === cardId);
     const due = invoiceDates(card, dueYm).dueDate;
@@ -317,7 +337,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

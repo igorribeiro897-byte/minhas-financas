@@ -142,6 +142,7 @@
     <!-- FATURAS -->
     <section class="view" id="v-faturas" hidden>
       <p class="hint" id="invHint"></p>
+      <p id="invPriorW" hidden><button type="button" class="btn sm ghost" data-prior>Parcelas já contratadas</button></p>
       <div id="capBox"></div>
       <div id="invList" class="goals"></div>
     </section>
@@ -201,6 +202,7 @@
         <article class="card">
           <div class="card-h"><h2>Cartões de crédito</h2><button type="button" class="btn sm" data-newcard>Novo cartão</button></div>
           <ul id="cardList" class="txlist"></ul>
+          <button type="button" class="btn ghost" data-prior id="priorBtn">Parcelas já contratadas</button>
           <label class="fld"><span>Teto mensal de compras novas no cartão, somando todos</span><input id="capIn" inputmode="decimal" placeholder="Sem teto (ex.: 1500,00)" aria-label="Teto mensal de compras no cartão"></label>
         </article>
         <article class="card">
@@ -310,6 +312,23 @@
     <p class="err" id="cardErr"></p>
     <div class="sheet-f">
       <button type="button" class="btn red ghost" id="cardDel" hidden>Excluir</button>
+      <button class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Parcelas já contratadas -->
+<dialog id="priorDlg" class="sheet">
+  <form id="priorForm" method="dialog">
+    <div class="sheet-h"><h2>Parcelas já contratadas</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="hint">Para compras parceladas feitas antes de você usar o app. Informe o total dessas parcelas em cada fatura, pelo mês de vencimento. O valor entra na fatura e na projeção do saldo, mas não conta no teto de compras novas nem nos gastos do mês. Deixe vazio o mês sem parcelas.</p>
+    <div class="fld"><span>Cartão</span><div id="pCards" class="chips" role="radiogroup" aria-label="Cartão"></div></div>
+    <ul id="pRows" class="prows"></ul>
+    <button type="button" class="btn sm ghost" id="pMore">Mostrar mais 12 meses</button>
+    <p class="hint" id="pTot"></p>
+    <p class="err" id="priorErr"></p>
+    <div class="sheet-f">
+      <button type="button" class="btn red ghost" id="pClear">Apagar deste cartão</button>
       <button class="btn">Salvar</button>
     </div>
   </form>

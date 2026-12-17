@@ -302,6 +302,11 @@ function invoiceRow(i) {
     <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · compra em ${dm(t.date)}</div></span>
     <span class="a">− ${esc(money(i.amount))}</span></li>`;
 }
+function priorInfo(c) {
+  const ks = Object.keys(c.prior || {}).sort(), ym0 = ymKey(new Date()), fut = ks.filter(k => k >= ym0);
+  if (!fut.length) return '';
+  return ` · parcelas antigas: ${money(fut.reduce((a, k) => a + c.prior[k], 0))} até ${ymShort(fut.at(-1))}`;
+}
 function renderInvoices() {
   const ym = ymKey(cur), invs = Core.invoicesFor(S, ym, today());
   const mes = MESES[cur.getMonth()];
@@ -318,6 +323,7 @@ function renderInvoices() {
       <span class="b" role="progressbar" aria-label="Teto de compras no cartão" aria-valuenow="${Math.round(st.p)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${Math.min(100, st.p).toFixed(1)}%"></i></span>
       <span class="s">${st.icon}${esc(st.txt)} · ${Math.round(st.p)}%</span></div></article>`;
   } else $('capBox').innerHTML = S.cards.length ? `<p class="hint cap">Defina um teto mensal de compras no cartão em <a href="#ajustes" class="link">Ajustes</a>.</p>` : '';
+  $('invPriorW').hidden = !S.cards.length;
   if (!S.cards.length) {
     $('invHint').textContent = '';
     $('invList').innerHTML = `<div class="card empty">Nenhum cartão cadastrado. Cadastre o dia de fechamento e de vencimento de cada cartão para o app montar as faturas.<br><button type="button" class="btn sm em" data-newcard>Cadastrar cartão</button></div>`;
@@ -331,7 +337,8 @@ function renderInvoices() {
     ${f.total > 0 || f.paid ? `<div class="acts">${f.paid
       ? `<button type="button" class="btn sm ghost" data-invpay="${esc(f.key)}">Desmarcar pagamento</button>`
       : `<button type="button" class="btn sm em" data-invpay="${esc(f.key)}">Marcar como paga</button>`}</div>` : ''}
-    ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
+    ${f.prior ? `<p class="hint">Inclui ${esc(money(f.prior))} de parcelas já contratadas.</p>` : ''}
+    ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : f.prior ? '' : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
   </article>`).join('');
 }
 
@@ -637,7 +644,7 @@ function renderGoals() {
 function renderSettings() {
   $('cardList').innerHTML = S.cards.length ? S.cards.map(c => `<li class="tx" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="Editar ${esc(c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(c.name)}</div><div class="m">Fecha dia ${c.close} · vence dia ${c.due}</div></span><span></span></li>`).join('')
+    <span><div class="d">${esc(c.name)}</div><div class="m">Fecha dia ${c.close} · vence dia ${c.due}${priorInfo(c)}</div></span><span></span></li>`).join('')
     : '<li class="empty">Nenhum cartão ainda.</li>';
   if (document.activeElement !== $('capIn')) $('capIn').value = S.cardCap ? fmtInput(S.cardCap) : '';
   if (!$('opForm').contains(document.activeElement)) {
@@ -965,10 +972,78 @@ $('cardForm').addEventListener('submit', e => {
   $('cardDlg').close();
   commit(editCard ? 'Cartão atualizado' : 'Cartão cadastrado', before);
 });
+/* parcelas já contratadas (compras parceladas de antes do app) */
+const ymShort = ym => { const [y, m] = ym.split('-').map(Number); return MESES[m - 1].slice(0, 3) + '/' + y; };
+let priorDraft = {}, priorCard = null, priorStart = '', priorSpan = 12;
+function openPrior(cardId) {
+  if (!S.cards.length) { toast('Cadastre um cartão primeiro'); openCard(); return; }
+  priorDraft = {};
+  S.cards.forEach(c => { priorDraft[c.id] = {}; Object.entries(c.prior || {}).forEach(([ym, v]) => { priorDraft[c.id][ym] = fmtInput(v); }); });
+  priorCard = cardId && cardById(cardId) ? cardId : (S.cards.find(c => c.prior && Object.keys(c.prior).length) || S.cards[0]).id;
+  $('priorErr').textContent = '';
+  drawPrior(true);
+  $('priorDlg').showModal();
+}
+function drawPrior(resetSpan) {
+  const c = cardById(priorCard), d = priorDraft[priorCard], ym0 = ymKey(new Date());
+  const keys = Object.keys(d).filter(k => d[k] !== '').sort();
+  priorStart = keys.length && keys[0] < ym0 ? keys[0] : ym0;
+  if (resetSpan) priorSpan = Math.max(12, keys.length ? Core.diffYm(priorStart, keys.at(-1)) + 1 : 0);
+  $('pCards').innerHTML = S.cards.map(x => `<button type="button" data-pcard="${esc(x.id)}" class="${x.id === priorCard ? 'on' : ''}" role="radio" aria-checked="${x.id === priorCard}">${esc(x.name)}</button>`).join('');
+  $('pCards').parentElement.hidden = S.cards.length < 2;
+  let rows = '';
+  for (let i = 0; i < priorSpan; i++) {
+    const ym = addYm(priorStart, i), due = Core.invoiceDates(c, ym).dueDate;
+    rows += `<li><label class="m" for="p-${ym}">${cap(ymShort(ym))}<small>vence ${dm(due)}${due < today() ? ' · já venceu' : ''}</small></label>
+      <input id="p-${ym}" data-pym="${ym}" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${esc(d[ym] || '')}" aria-label="Parcelas na fatura de ${ymShort(ym)}"></li>`;
+  }
+  $('pRows').innerHTML = rows;
+  $('pMore').hidden = priorSpan >= 48;
+  priorTotal();
+}
+function priorTotal() {
+  const vals = Object.values(priorDraft[priorCard]).map(v => v === '' ? 0 : parseMoney(v)).filter(v => v > 0);
+  const tot = vals.reduce((a, v) => a + v, 0);
+  $('pTot').textContent = vals.length ? `Total neste cartão: ${money(tot)} em ${vals.length} fatura${vals.length > 1 ? 's' : ''}.` : 'Nenhuma parcela informada neste cartão.';
+}
+$('pRows').addEventListener('input', e => { const ym = e.target.dataset.pym; if (!ym) return; priorDraft[priorCard][ym] = e.target.value.trim(); priorTotal(); });
+$('pCards').addEventListener('click', e => { const b = e.target.closest('[data-pcard]'); if (!b) return; priorCard = b.dataset.pcard; $('priorErr').textContent = ''; drawPrior(true); });
+$('pMore').onclick = () => { priorSpan = Math.min(48, priorSpan + 12); drawPrior(false); };
+$('pClear').onclick = () => {
+  priorDraft[priorCard] = {}; drawPrior(true);
+  $('priorErr').textContent = 'Campos deste cartão limpos. Toque em Salvar para confirmar.';
+};
+$('priorForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const next = {};
+  for (const c of S.cards) {
+    const d = priorDraft[c.id] || {}, out = {};
+    for (const ym of Object.keys(d).sort()) {
+      if (d[ym] === '') continue;
+      const v = parseMoney(d[ym]);
+      if (!(v > 0)) { if (c.id !== priorCard) { priorCard = c.id; drawPrior(true); } $('priorErr').textContent = `Valor inválido em ${ymShort(ym)} (${c.name}).`; $('p-' + ym)?.focus(); return; }
+      out[ym] = v;
+    }
+    next[c.id] = Core.cleanPrior(out);
+  }
+  const before = snapshot();
+  let changed = false;
+  for (const c of S.cards) {
+    const p = next[c.id], had = c.prior || {};
+    if (JSON.stringify(p) === JSON.stringify(Core.cleanPrior(had))) continue;
+    changed = true;
+    if (Object.keys(p).length) c.prior = p; else delete c.prior;
+  }
+  $('priorDlg').close();
+  if (changed) commit('Parcelas já contratadas salvas', before);
+});
+
 $('cardDel').onclick = async () => {
-  const c = editCard, nTx = S.tx.filter(t => t.card === c.id).length;
+  const c = editCard, nTx = S.tx.filter(t => t.card === c.id).length, nPr = Object.keys(c.prior || {}).length;
   $('cardDlg').close();
-  if (nTx && !await ask(`Excluir “${c.name}”?`, `${nTx} compra${nTx > 1 ? 's' : ''} deste cartão continua${nTx > 1 ? 'm' : ''} como despesa, mas passa${nTx > 1 ? 'm' : ''} a sair do saldo na data da compra.`)) return;
+  const msg = [nTx ? `${nTx} compra${nTx > 1 ? 's' : ''} deste cartão continua${nTx > 1 ? 'm' : ''} como despesa, mas passa${nTx > 1 ? 'm' : ''} a sair do saldo na data da compra.` : '',
+    nPr ? `As parcelas já contratadas deste cartão (${nPr} fatura${nPr > 1 ? 's' : ''}) serão apagadas.` : ''].filter(Boolean).join(' ');
+  if (msg && !await ask(`Excluir “${c.name}”?`, msg)) return;
   const before = snapshot();
   S.cards = S.cards.filter(x => x.id !== c.id);
   commit('Cartão excluído', before);
@@ -1334,7 +1409,7 @@ const KIND = { tx: 'Lançamento', goals: 'Meta', rec: 'Recorrente', cats: 'Categ
   invPaid: 'Fatura do cartão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
 const FIELD = { amount: 'valor', date: 'data', desc: 'descrição', status: 'situação', cat: 'categoria', card: 'cartão', n: 'parcelas', type: 'tipo',
   name: 'nome', budget: 'limite', color: 'cor', target: 'meta', saved: 'guardado', day: 'dia', done: 'meses lançados', end: 'fim', start: 'início',
-  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual' };
+  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas' };
 function descItem(key, v) {
   if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';
   const nm = x => x.desc || catById(x.cat).name;
@@ -1501,9 +1576,10 @@ function startSync() {
 
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
+  const el = e.target.closest('[data-prior],[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
   if (!el) return;
   const d = el.dataset;
+  if ('prior' in d) { openPrior(); return; }
   if (d.recv) { const t = S.tx.find(x => x.id === d.recv); if ($('txDlg').open) $('txDlg').close(); if (t) openRecv(t); return; }
   if ('newshift' in d) { openShift(); return; }
   if (d.shift) { const x = S.shifts.find(y => y.id === d.shift); if (x) openShift(x); return; }

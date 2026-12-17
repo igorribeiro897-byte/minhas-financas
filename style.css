@@ -329,3 +329,13 @@ dialog::backdrop{background:#04140d99}
 .cflist label{display:flex;gap:10px;align-items:flex-start;padding:6px 0;font-size:15px;cursor:pointer;min-height:44px}
 .cflist label input{width:20px;height:20px;min-height:0;margin:2px 0 0;flex:none;accent-color:var(--em)}
 .cflist small{display:block;color:var(--mute);font-size:13px}
+
+/* parcelas já contratadas */
+#priorBtn{margin-top:10px}
+#invPriorW{margin:0 0 12px}
+.prows{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.prows li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,150px);gap:10px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.prows li:last-child{border-bottom:0}
+.prows .m{font-weight:700;font-size:15px}
+.prows .m small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.prows input{text-align:right;min-height:44px}
