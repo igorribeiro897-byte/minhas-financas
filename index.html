@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minhas finanças</title>
+<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite e lançamentos recorrentes ou parcelados que se repetem todo mês. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
+<meta name="theme-color" content="#00a86b">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>try{const m=localStorage.getItem('financas.tema');if(m==='light'||m==='dark')document.documentElement.dataset.mode=m}catch(e){}</script>
+</head>
+<body>
+<div class="app">
+  <nav class="nav" aria-label="Seções">
+    <div class="brand">Minhas finanças</div>
+    <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+    <a href="#lancamentos" data-v="lancamentos"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Lançamentos</span></a>
+    <button class="fab" id="fab" type="button" aria-label="Novo lançamento"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Lançar</span></button>
+    <a href="#metas" data-v="metas"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/></svg><span>Metas</span></a>
+    <a href="#ajustes" data-v="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span>Ajustes</span></a>
+  </nav>
+
+  <main>
+    <header class="top">
+      <div class="month">
+        <button type="button" class="icon" id="prevM" aria-label="Mês anterior">‹</button>
+        <h1 id="monthLbl">Mês</h1>
+        <button type="button" class="icon" id="nextM" aria-label="Próximo mês">›</button>
+      </div>
+      <button type="button" class="ghost" id="todayM">Hoje</button>
+    </header>
+
+    <div id="sample" class="sample" hidden>
+      <span>Você está vendo dados de exemplo.</span>
+      <button type="button" class="link" id="clearSample">Apagar e começar do zero</button>
+    </div>
+
+    <!-- INÍCIO -->
+    <section class="view" id="v-inicio">
+      <div class="hero">
+        <div class="hero-main">
+          <p class="lbl">Saldo do mês</p>
+          <p class="big" id="hBal">R$ 0,00</p>
+          <p class="sub" id="hBalNote"></p>
+          <p class="sub proj" id="hProj"></p>
+        </div>
+        <div class="hero-split">
+          <div><p class="lbl">Receitas</p><p class="mid" id="hIn">R$ 0,00</p></div>
+          <div><p class="lbl">Despesas</p><p class="mid" id="hOut">R$ 0,00</p></div>
+          <div><p class="lbl">Saldo acumulado</p><p class="mid" id="hAll">R$ 0,00</p></div>
+        </div>
+        <div class="spent">
+          <div class="spent-bar"><i id="hSpentBar"></i></div>
+          <p class="sub" id="hSpentTxt"></p>
+        </div>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <h2>Para onde foi o dinheiro</h2>
+          <p class="hint" id="catHint"></p>
+          <div id="catChart" class="cats"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-h"><h2>Orçamento do mês</h2><a href="#ajustes" class="link">Definir limites</a></div>
+          <p class="hint" id="budHint"></p>
+          <div id="budList" class="buds"></div>
+        </article>
+
+        <article class="card">
+          <h2>Últimos 6 meses</h2>
+          <div class="legend"><span><i class="sw in"></i>Receitas</span><span><i class="sw out"></i>Despesas</span></div>
+          <div id="monthsChart" class="months"></div>
+          <details class="tbl"><summary>Ver em tabela</summary><div class="scroll"><table id="monthsTbl"></table></div></details>
+        </article>
+
+        <article class="card">
+          <div class="card-h"><h2>Metas</h2><a href="#metas" class="link">Ver todas</a></div>
+          <div id="homeGoals"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-h"><h2>Últimos lançamentos</h2><a href="#lancamentos" class="link">Ver todos</a></div>
+          <ul id="homeTx" class="txlist"></ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- LANÇAMENTOS -->
+    <section class="view" id="v-lancamentos" hidden>
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="Buscar descrição ou categoria" aria-label="Buscar">
+        <div class="seg" role="group" aria-label="Filtrar tipo">
+          <button type="button" data-f="all" class="on">Todos</button>
+          <button type="button" data-f="in">Receitas</button>
+          <button type="button" data-f="out">Despesas</button>
+        </div>
+      </div>
+      <p class="hint" id="txSum"></p>
+      <div id="txPlan"></div>
+      <div id="txGroups"></div>
+    </section>
+
+    <!-- METAS -->
+    <section class="view" id="v-metas" hidden>
+      <div class="card-h"><h2 class="h">Suas metas</h2><button type="button" class="btn" id="newGoal">Nova meta</button></div>
+      <div id="goalList" class="goals"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="view" id="v-ajustes" hidden>
+      <div class="grid">
+        <article class="card">
+          <h2>Aparência</h2>
+          <div class="seg" role="radiogroup" aria-label="Tema">
+            <label><input type="radio" name="tema" id="mAuto" value="auto"><span>Automático</span></label>
+            <label><input type="radio" name="tema" id="mLight" value="light"><span>Claro</span></label>
+            <label><input type="radio" name="tema" id="mDark" value="dark"><span>Escuro</span></label>
+          </div>
+          <p class="hint">Automático segue o tema do seu celular ou computador.</p>
+        </article>
+        <article class="card">
+          <h2>Categorias de despesa</h2>
+          <p class="hint">Defina um limite mensal para acompanhar o orçamento de cada categoria. Deixe vazio para não ter limite.</p>
+          <ul id="catsOut" class="catedit"></ul>
+          <form class="addcat" data-t="out"><input id="newCatOut" placeholder="Nova categoria de despesa" aria-label="Nova categoria de despesa"><button class="btn sm">Adicionar</button></form>
+        </article>
+        <article class="card">
+          <h2>Categorias de receita</h2>
+          <ul id="catsIn" class="catedit"></ul>
+          <form class="addcat" data-t="in"><input id="newCatIn" placeholder="Nova categoria de receita" aria-label="Nova categoria de receita"><button class="btn sm">Adicionar</button></form>
+        </article>
+        <article class="card">
+          <h2>Backup dos dados</h2>
+          <p class="hint">Os dados ficam só neste navegador. Copie o backup e guarde em um lugar seguro, ou importe um backup salvo antes.</p>
+          <div class="row">
+            <button type="button" class="btn" id="copyBk">Copiar backup</button>
+            <label class="btn ghost file">Importar arquivo<input type="file" id="fileBk" accept=".json,application/json,text/plain"></label>
+          </div>
+          <textarea id="pasteBk" rows="3" placeholder="…ou cole aqui o texto do backup" aria-label="Colar backup"></textarea>
+          <button type="button" class="btn ghost" id="importBk">Importar texto colado</button>
+        </article>
+        <article class="card">
+          <h2>Recorrentes e parcelas</h2>
+          <p class="hint">Lançamentos que se repetem todo mês. Eles são lançados sozinhos no dia certo.</p>
+          <ul id="recList" class="txlist"></ul>
+        </article>
+        <article class="card danger">
+          <h2>Recomeçar</h2>
+          <p class="hint">Apaga todos os lançamentos, metas e categorias deste navegador.</p>
+          <div class="row">
+            <button type="button" class="btn red" id="wipe">Apagar tudo</button>
+            <button type="button" class="btn ghost" id="loadSample">Carregar exemplo</button>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Lançamento -->
+<dialog id="txDlg" class="sheet">
+  <form id="txForm" method="dialog">
+    <div class="sheet-h"><h2 id="txTitle">Novo lançamento</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <div class="seg big2" role="radiogroup" aria-label="Tipo">
+      <label><input type="radio" name="type" id="tOut" value="out" checked><span>Despesa</span></label>
+      <label><input type="radio" name="type" id="tIn" value="in"><span>Receita</span></label>
+    </div>
+    <label class="fld amt"><span>Valor</span><div><b>R$</b><input id="fAmt" inputmode="decimal" autocomplete="off" placeholder="0,00" required></div></label>
+    <label class="fld"><span>Descrição</span><input id="fDesc" placeholder="Ex.: Mercado da semana" maxlength="80"></label>
+    <div class="fld"><span>Categoria</span><div id="fCats" class="chips"></div><p class="hint" id="fBud"></p></div>
+    <label class="fld" id="fDateW"><span>Data</span><input type="date" id="fDate" required></label>
+    <label class="fld" id="fDayW" hidden><span>Dia do mês</span><input type="number" id="fDay" min="1" max="31" inputmode="numeric"></label>
+    <div id="repBox" class="rep">
+      <label class="chk"><input type="checkbox" id="fRep"><span>Repetir todo mês</span></label>
+      <label class="fld" id="repNW" hidden><span>Quantas vezes? Deixe vazio para repetir sem fim</span><input type="number" id="fRepN" min="2" max="120" inputmode="numeric" placeholder="Sem fim (ex.: 10 para 10 parcelas)"></label>
+    </div>
+    <p class="hint" id="fRecNote"></p>
+    <p class="err" id="txErr"></p>
+    <div class="sheet-f">
+      <button type="button" class="btn red ghost" id="txDel" hidden>Excluir</button>
+      <button class="btn" id="txSave">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Meta -->
+<dialog id="goalDlg" class="sheet">
+  <form id="goalForm" method="dialog">
+    <div class="sheet-h"><h2 id="goalTitle">Nova meta</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <label class="fld"><span>Nome</span><input id="gName" placeholder="Ex.: Reserva de emergência" maxlength="60" required></label>
+    <label class="fld amt"><span>Valor da meta</span><div><b>R$</b><input id="gTarget" inputmode="decimal" placeholder="0,00" required></div></label>
+    <label class="fld amt"><span>Já guardado</span><div><b>R$</b><input id="gSaved" inputmode="decimal" placeholder="0,00"></div></label>
+    <label class="fld"><span>Prazo (opcional)</span><input type="date" id="gDate"></label>
+    <p class="err" id="goalErr"></p>
+    <div class="sheet-f">
+      <button type="button" class="btn red ghost" id="goalDel" hidden>Excluir</button>
+      <button class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Aporte -->
+<dialog id="depDlg" class="sheet">
+  <form id="depForm" method="dialog">
+    <div class="sheet-h"><h2 id="depTitle">Guardar dinheiro</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <div class="seg big2" role="radiogroup" aria-label="Operação">
+      <label><input type="radio" name="dop" id="dAdd" value="add" checked><span>Guardar</span></label>
+      <label><input type="radio" name="dop" id="dSub" value="sub"><span>Retirar</span></label>
+    </div>
+    <label class="fld amt"><span>Valor</span><div><b>R$</b><input id="dAmt" inputmode="decimal" placeholder="0,00" required></div></label>
+    <label class="chk"><input type="checkbox" id="dTx" checked><span>Registrar também como despesa “Metas” no mês</span></label>
+    <p class="err" id="depErr"></p>
+    <div class="sheet-f"><button class="btn">Confirmar</button></div>
+  </form>
+</dialog>
+
+<!-- Confirmação -->
+<dialog id="askDlg" class="sheet small">
+  <form method="dialog">
+    <h2 id="askTitle">Tem certeza?</h2>
+    <p id="askText" class="hint"></p>
+    <div class="sheet-f"><button value="no" class="btn ghost">Cancelar</button><button value="yes" class="btn red">Confirmar</button></div>
+  </form>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="tip" class="tip" hidden></div>
+
+<script src="app.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
