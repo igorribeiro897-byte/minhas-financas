@@ -9,6 +9,7 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Saldo inicial com data e situação de cada lançamento (pago ou previsto)
 - Cartões de crédito: faturas por mês de vencimento, parcelas nas faturas seguintes e teto mensal de compras
 - Projeção do saldo dia a dia para 12 meses, com o menor saldo de cada mês e alerta de saldo mínimo
+- Plantões: hospitais com valor, dia de pagamento e atraso; a receita prevista cai no mês certo e o valor real é ajustado ao receber
 - Metas de economia com quanto falta e quanto guardar por mês
 - Modo escuro, visual pensado para celular e tablet
 - Dados salvos no navegador (localStorage), com backup e importação em Ajustes

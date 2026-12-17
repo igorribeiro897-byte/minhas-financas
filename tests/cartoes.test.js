@@ -106,7 +106,7 @@ test('cartão excluído: compras voltam a contar como despesa normal no saldo', 
 test('migração v2 → v3 cria cartões vazios sem mexer nos lançamentos', () => {
   const v2 = { v: 2, tx: [{ id: 'a', type: 'out', cat: 'out-x', date: '2026-12-01', amount: 5, status: 'previsto' }], opening: { amount: 10, date: '' } };
   const v3 = C.migrate(v2, '2026-12-17');
-  assert.equal(v3.v, 3);
+  assert.equal(v3.v, C.SCHEMA);
   assert.deepEqual(v3.cards, []); assert.deepEqual(v3.invPaid, {}); assert.equal(v3.cardCap, 0);
   assert.equal(v3.tx[0].status, 'previsto');
 });

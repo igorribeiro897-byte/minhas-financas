@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minhas finanças</title>
-<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras, e projeção do saldo dia a dia para 12 meses com alerta de saldo mínimo. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
+<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras, controle de plantões por hospital com receita prevista no mês certo, e projeção do saldo dia a dia para 12 meses com alerta de saldo mínimo. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
 <meta name="theme-color" content="#00a86b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
@@ -19,6 +19,7 @@
     <a href="#lancamentos" data-v="lancamentos"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Lançamentos</span></a>
     <a href="#faturas" data-v="faturas" class="rail"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg><span>Faturas</span></a>
     <a href="#projecao" data-v="projecao" class="rail"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 8-8"/><path d="M3 21h18"/></svg><span>Projeção</span></a>
+    <a href="#plantoes" data-v="plantoes" class="rail"><svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg><span>Plantões</span></a>
     <button class="fab" id="fab" type="button" aria-label="Novo lançamento"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Lançar</span></button>
     <a href="#metas" data-v="metas"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/></svg><span>Metas</span></a>
     <a href="#ajustes" data-v="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span>Ajustes</span></a>
@@ -75,6 +76,11 @@
         <article class="card">
           <div class="card-h"><h2>Próximos 12 meses</h2><a href="#projecao" class="link">Ver projeção</a></div>
           <div id="homeProj"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-h"><h2>Plantões</h2><a href="#plantoes" class="link">Ver plantões</a></div>
+          <div id="homeShift"></div>
         </article>
 
         <article class="card">
@@ -137,6 +143,16 @@
           <h2>Mês a mês</h2>
           <div class="scroll"><table id="projTbl"></table></div>
         </article>
+      </div>
+    </section>
+
+    <!-- PLANTÕES -->
+    <section class="view" id="v-plantoes" hidden>
+      <div class="card-h"><h2 class="h">Plantões</h2><button type="button" class="btn" data-newshift>Lançar plantão</button></div>
+      <div class="grid one">
+        <article class="card"><h2>A receber</h2><p class="hint" id="shRecvHint"></p><ul id="shRecv" class="txlist"></ul></article>
+        <article class="card"><h2 id="shMonthT">Feitos no mês</h2><div id="shMonth"></div></article>
+        <article class="card"><div class="card-h"><h2>Hospitais</h2><button type="button" class="btn sm ghost" data-newhosp>Novo hospital</button></div><ul id="hospList" class="txlist"></ul></article>
       </div>
     </section>
 
@@ -262,6 +278,54 @@
       <button type="button" class="btn red ghost" id="cardDel" hidden>Excluir</button>
       <button class="btn">Salvar</button>
     </div>
+  </form>
+</dialog>
+
+<!-- Hospital -->
+<dialog id="hospDlg" class="sheet">
+  <form id="hospForm" method="dialog">
+    <div class="sheet-h"><h2 id="hospTitle">Novo hospital</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <label class="fld"><span>Nome</span><input id="hName" maxlength="40" placeholder="Ex.: Hospital do centro" required></label>
+    <label class="fld amt"><span>Valor do plantão</span><div><b>R$</b><input id="hValue" inputmode="decimal" placeholder="0,00" required></div></label>
+    <div class="row2">
+      <label class="fld"><span>Dia do pagamento</span><input type="number" id="hPay" min="1" max="31" inputmode="numeric" required></label>
+      <label class="fld"><span>Atraso em meses</span><input type="number" id="hDelay" min="0" max="12" inputmode="numeric" value="1" required></label>
+    </div>
+    <p class="hint" id="hHint"></p>
+    <p class="err" id="hospErr"></p>
+    <div class="sheet-f">
+      <button type="button" class="btn red ghost" id="hospDel" hidden>Excluir</button>
+      <button class="btn">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Plantão -->
+<dialog id="shiftDlg" class="sheet">
+  <form id="shiftForm" method="dialog">
+    <div class="sheet-h"><h2 id="shiftTitle">Lançar plantão</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <div class="fld"><span>Hospital</span><div id="sHosp" class="chips"></div></div>
+    <label class="fld"><span>Data do plantão</span><input type="date" id="sDate" required></label>
+    <label class="fld amt"><span>Valor</span><div><b>R$</b><input id="sValue" inputmode="decimal" placeholder="0,00" required></div></label>
+    <p class="hint" id="sHint"></p>
+    <p class="err" id="shiftErr"></p>
+    <div class="sheet-f">
+      <button type="button" class="btn red ghost" id="shiftDel" hidden>Excluir</button>
+      <button type="submit" class="btn ghost" id="shiftMore" value="more">Salvar e lançar outro</button>
+      <button type="submit" class="btn" value="ok">Salvar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Recebimento -->
+<dialog id="recvDlg" class="sheet">
+  <form id="recvForm" method="dialog">
+    <div class="sheet-h"><h2 id="recvTitle">Receber plantões</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="hint" id="recvInfo"></p>
+    <label class="fld amt"><span>Valor recebido</span><div><b>R$</b><input id="rValue" inputmode="decimal" required></div></label>
+    <label class="fld"><span>Data do recebimento</span><input type="date" id="rDate" required></label>
+    <p class="err" id="recvErr"></p>
+    <div class="sheet-f"><button class="btn">Confirmar recebimento</button></div>
   </form>
 </dialog>
 

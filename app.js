@@ -17,7 +17,7 @@ const DEF_CATS = [
   ['Salário','in',5],['Freelance','in',0],['Investimentos','in',6],['Outros','in',8]
 ];
 function freshState() {
-  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' }, cards:[], invPaid:{}, cardCap:0,
+  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' }, cards:[], invPaid:{}, cardCap:0, hospitals:[], shifts:[], minBalance:null,
     cats: DEF_CATS.map(([name,type,color]) => ({ id: type + '-' + name.toLowerCase().normalize('NFD').replace(/[^a-z]/g,''), name, type, color })) };
 }
 function sampleState() {
@@ -70,6 +70,11 @@ function sampleState() {
   s.tx.push({ id: uid(), type: 'out', cat: 'out-compras', amount: 1800, desc: 'TV nova', date: tvd, at: Date.now(), status: 'pago', card: 'cartao-1', n: 6 });
   const td = ymd(now);
   Core.cardItems(s).forEach(i => { const due = Core.invoiceDates(s.cards[0], i.dueYm).dueDate; if (due < td) s.invPaid[i.key] = due; });
+  s.hospitals = [{ id: 'hosp-1', name: 'Hospital Central', value: 1300, payDay: 10, delay: 1, color: 0 }];
+  [[1, 4], [1, 11], [1, 19], [1, 26], [0, 3], [0, 9], [0, 15]].forEach(([mo, dd]) => {
+    const d = new Date(Y, M - mo, dd); if (ymd(d) <= ymd(now)) s.shifts.push({ id: uid(), hosp: 'hosp-1', date: ymd(d), value: 1300 });
+  });
+  s.cats.push({ id: 'in-plantoes', name: 'Plantões', type: 'in', color: 2 });
   const B = { moradia:1800, alimentacao:1200, transporte:350, saude:250, lazer:150, educacao:200, compras:400, contas:400 };
   s.cats.forEach(c => { const k = c.id.slice(4); if (c.type === 'out' && B[k]) c.budget = B[k]; });
   return s;
@@ -181,8 +186,11 @@ function renderBudgets() {
 function render() {
   $('monthLbl').textContent = cap(MESES[cur.getMonth()]) + (cur.getFullYear() !== new Date().getFullYear() ? ' ' + cur.getFullYear() : '');
   $('sample').hidden = !S.sample;
-  if (genRecurring()) save();
-  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderTx(); renderGoals(); renderSettings();
+  let ch = genRecurring();
+  if (S.hospitals.length && !S.cats.some(c => c.id === PLANT_CAT)) { S.cats.push({ id: PLANT_CAT, name: 'Plantões', type: 'in', color: 2 }); ch++; }
+  ch += Core.syncShifts(S, { cat: PLANT_CAT });
+  if (ch) save();
+  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderGoals(); renderSettings();
 }
 
 function renderHome() {
@@ -304,6 +312,172 @@ function renderInvoices() {
     ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
   </article>`).join('');
 }
+
+/* ---------- plantões ---------- */
+const PLANT_CAT = 'in-plantoes';
+const plt = n => `${n} ${n === 1 ? 'plantão' : 'plantões'}`;
+const hospById = id => (S.hospitals || []).find(h => h.id === id);
+function renderShifts() {
+  const groups = Core.shiftGroups(S), recv = S.tx.filter(t => t.shift && t.status === 'previsto').sort((a, b) => a.date.localeCompare(b.date));
+  const totRecv = recv.reduce((a, t) => a + t.amount, 0);
+  // home
+  if (!S.hospitals.length) $('homeShift').innerHTML = `<div class="empty">Cadastre os hospitais com valor, dia de pagamento e atraso para o app prever quando cada plantão vai cair.<br><button type="button" class="btn sm em" data-newhosp>Cadastrar hospital</button></div>`;
+  else {
+    const ym = ymKey(cur), mine = S.shifts.filter(x => x.date.slice(0, 7) === ym && hospById(x.hosp));
+    const nx = recv[0];
+    $('homeShift').innerHTML = `<p class="pbig">${esc(money(totRecv))}</p><p class="hint">A receber de plantões${nx ? ` · próximo: ${esc(money(nx.amount))} em ${dm(nx.date)}${nx.date < today() ? ' (atrasado)' : ''}` : ''}.</p>
+      <p class="hint">${plt(mine.length)} feito${mine.length === 1 ? '' : 's'} em ${MESES[cur.getMonth()]} · ${esc(money(mine.reduce((a, x) => a + x.value, 0)))}</p>
+      <button type="button" class="btn sm em" data-newshift>Lançar plantão</button>`;
+  }
+  // a receber
+  $('shRecvHint').textContent = recv.length ? `Total: ${money(totRecv)}. Ao receber, confirme o valor que caiu na conta.` : '';
+  $('shRecv').innerHTML = recv.length ? recv.map(t => {
+    const g = groups[t.shift], h = g && hospById(g.hosp), late = t.date < today();
+    return `<li class="tx plan" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Ver ${esc(t.desc)}">
+      <span class="ic" style="background:${col(h ? h.color : 8)}">${esc((h ? h.name : 'P').charAt(0))}</span>
+      <span><div class="d">${esc(h ? h.name : t.desc)}</div><div class="m">${g ? `Plantões de ${Core.ymLabel(g.ym)} · ${plt(g.count)} · ` : ''}${late ? 'atrasado, era para ' : 'previsto para '}${dm(t.date)}</div></span>
+      <span class="a">+ ${esc(money(t.amount))}</span>
+      <button type="button" class="btn sm ghost" data-recv="${esc(t.id)}" aria-label="Receber ${esc(t.desc)}">Recebi</button></li>`;
+  }).join('') : `<li class="empty">${S.shifts.length ? 'Nada a receber.' : 'Lance seus plantões para ver aqui o que vai entrar.'}</li>`;
+  // mês
+  const ym = ymKey(cur);
+  $('shMonthT').textContent = `Feitos em ${MESES[cur.getMonth()]}${cur.getFullYear() !== new Date().getFullYear() ? ' de ' + cur.getFullYear() : ''}`;
+  const hs = S.hospitals.filter(h => S.shifts.some(x => x.hosp === h.id && x.date.slice(0, 7) === ym));
+  $('shMonth').innerHTML = !S.hospitals.length ? `<div class="empty">Nenhum hospital cadastrado.<br><button type="button" class="btn sm em" data-newhosp>Cadastrar hospital</button></div>`
+    : !hs.length ? '<p class="empty">Nenhum plantão neste mês.</p>'
+    : hs.map(h => {
+      const list = S.shifts.filter(x => x.hosp === h.id && x.date.slice(0, 7) === ym).sort((a, b) => a.date.localeCompare(b.date));
+      const g = groups[Core.shiftKey(h.id, ym)], t = S.tx.find(x => x.shift === g.key);
+      let m = `Pagamento previsto em ${dm(Core.shiftPayDate(h, ym))}${Core.shiftPayDate(h, ym).slice(0, 4) !== ym.slice(0, 4) ? ' de ' + Core.shiftPayDate(h, ym).slice(0, 4) : ''}`, diff = false;
+      if (t && t.status === 'pago') { m = `Recebido ${money(t.amount)} em ${dm(t.date)}`; if (Math.abs(t.amount - g.total) >= 0.01) { m += ` · esperado ${money(g.total)}`; diff = true; } }
+      return `<div class="shg"><div class="shg-h"><b>${esc(h.name)}</b><span class="v">${esc(money(g.total))}</span>
+        <span class="m${diff ? ' diff' : ''}">${plt(list.length)} · ${esc(m)}</span></div>
+        <ul class="txlist">${list.map(x => `<li class="tx" data-shift="${esc(x.id)}" tabindex="0" role="button" aria-label="Editar plantão de ${dm(x.date)}">
+          <span class="ic" style="background:${col(h.color)}">${parseDate(x.date).getDate()}</span>
+          <span><div class="d">${cap(['domingo','segunda','terça','quarta','quinta','sexta','sábado'][parseDate(x.date).getDay()])}, ${dm(x.date)}</div><div class="m">${esc(h.name)}</div></span>
+          <span class="a">${esc(money(x.value))}</span></li>`).join('')}</ul></div>`;
+    }).join('');
+  // hospitais
+  $('hospList').innerHTML = S.hospitals.length ? S.hospitals.map(h => `<li class="tx" data-hosp="${esc(h.id)}" tabindex="0" role="button" aria-label="Editar ${esc(h.name)}">
+    <span class="ic" style="background:${col(h.color)}">${esc(h.name.charAt(0))}</span>
+    <span><div class="d">${esc(h.name)}</div><div class="m">Paga dia ${h.payDay} · ${h.delay ? h.delay + (h.delay > 1 ? ' meses' : ' mês') + ' depois' : 'no mesmo mês'}</div></span>
+    <span class="a">${esc(money(h.value))}</span></li>`).join('') : '<li class="empty">Nenhum hospital ainda.</li>';
+}
+// hospital
+let editHosp = null;
+function hospHint() {
+  const pay = Math.round(Number($('hPay').value)), delay = Math.max(0, Math.round(Number($('hDelay').value) || 0));
+  if (!(pay >= 1 && pay <= 31)) { $('hHint').textContent = ''; return; }
+  const ym = ymKey(new Date()), d = Core.shiftPayDate({ payDay: pay, delay }, ym);
+  $('hHint').textContent = `Exemplo: plantões feitos em ${MESES[new Date().getMonth()]} serão pagos em ${dmy(d)}${d.slice(0, 4) !== ym.slice(0, 4) ? ' de ' + d.slice(0, 4) : ''}.`;
+}
+['hPay', 'hDelay'].forEach(i => $(i).addEventListener('input', hospHint));
+function openHosp(h) {
+  editHosp = h || null;
+  $('hospTitle').textContent = h ? 'Editar hospital' : 'Novo hospital';
+  $('hName').value = h ? h.name : ''; $('hValue').value = h ? fmtInput(h.value) : '';
+  $('hPay').value = h ? h.payDay : ''; $('hDelay').value = h ? h.delay : 1;
+  $('hospDel').hidden = !h; $('hospErr').textContent = ''; hospHint();
+  $('hospDlg').showModal();
+}
+$('hospForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const name = $('hName').value.trim(), value = parseMoney($('hValue').value), payDay = Math.round(Number($('hPay').value)), delay = Math.round(Number($('hDelay').value));
+  if (!name) { $('hospErr').textContent = 'Dê um nome ao hospital.'; return; }
+  if (!(value >= 0)) { $('hospErr').textContent = 'Informe o valor do plantão.'; return; }
+  if (!(payDay >= 1 && payDay <= 31)) { $('hospErr').textContent = 'Dia do pagamento entre 1 e 31.'; return; }
+  if (!(delay >= 0 && delay <= 12)) { $('hospErr').textContent = 'Atraso entre 0 e 12 meses.'; return; }
+  const before = snapshot();
+  if (editHosp) Object.assign(hospById(editHosp.id), { name, value, payDay, delay });
+  else { const used = S.hospitals.map(h => h.color); S.hospitals.push({ id: 'hosp-' + uid(), name, value, payDay, delay, color: [0, 2, 1, 4, 6, 3, 5, 7].find(i => !used.includes(i)) ?? 8 }); }
+  $('hospDlg').close();
+  commit(editHosp ? 'Hospital atualizado' : 'Hospital cadastrado', before);
+});
+$('hospDel').onclick = async () => {
+  const h = editHosp, n = S.shifts.filter(x => x.hosp === h.id).length;
+  $('hospDlg').close();
+  if (!await ask(`Excluir “${h.name}”?`, `${n ? `${plt(n)} e as receitas ainda não recebidas deste hospital serão excluídos. ` : ''}Receitas já recebidas continuam nos lançamentos.`)) return;
+  const before = snapshot();
+  S.hospitals = S.hospitals.filter(x => x.id !== h.id);
+  S.shifts = S.shifts.filter(x => x.hosp !== h.id);
+  commit('Hospital excluído', before);
+};
+// plantão
+let editShift = null, pickHosp = null;
+function drawHospChips() {
+  $('sHosp').innerHTML = S.hospitals.map(h => `<button type="button" data-ph="${esc(h.id)}" class="${h.id === pickHosp ? 'on' : ''}" aria-pressed="${h.id === pickHosp}"><i class="dot" style="background:${col(h.color)}"></i>${esc(h.name)}</button>`).join('');
+  shiftHint();
+}
+function shiftHint() {
+  const h = hospById(pickHosp), d = $('sDate').value;
+  $('sHint').textContent = h && d ? `Entra no pagamento de ${dmy(Core.shiftPayDate(h, d.slice(0, 7)))}${Core.shiftPayDate(h, d.slice(0, 7)).slice(0, 4) !== today().slice(0, 4) ? ' de ' + Core.shiftPayDate(h, d.slice(0, 7)).slice(0, 4) : ''}.` : '';
+}
+$('sDate').addEventListener('input', shiftHint);
+$('sHosp').addEventListener('click', e => {
+  const b = e.target.closest('[data-ph]'); if (!b) return;
+  const prevH = hospById(pickHosp), v = parseMoney($('sValue').value);
+  pickHosp = b.dataset.ph;
+  if (!$('sValue').value || (prevH && v === prevH.value)) $('sValue').value = fmtInput(hospById(pickHosp).value);
+  drawHospChips();
+});
+function openShift(x) {
+  if (!S.hospitals.length) { openHosp(); toast('Cadastre um hospital primeiro'); return; }
+  editShift = x || null;
+  $('shiftTitle').textContent = x ? 'Editar plantão' : 'Lançar plantão';
+  pickHosp = x ? x.hosp : (pickHosp && hospById(pickHosp) ? pickHosp : S.hospitals[0].id);
+  $('sDate').value = x ? x.date : today();
+  $('sValue').value = fmtInput(x ? x.value : hospById(pickHosp).value);
+  $('shiftDel').hidden = !x; $('shiftMore').hidden = !!x; $('shiftErr').textContent = '';
+  drawHospChips();
+  $('shiftDlg').showModal();
+}
+$('shiftForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const more = e.submitter && e.submitter.value === 'more';
+  const date = $('sDate').value, value = parseMoney($('sValue').value);
+  if (!hospById(pickHosp)) { $('shiftErr').textContent = 'Escolha o hospital.'; return; }
+  if (!date) { $('shiftErr').textContent = 'Escolha a data.'; return; }
+  if (!(value >= 0)) { $('shiftErr').textContent = 'Informe o valor.'; return; }
+  const before = snapshot();
+  if (editShift) Object.assign(S.shifts.find(x => x.id === editShift.id), { hosp: pickHosp, date, value });
+  else S.shifts.push({ id: uid(), hosp: pickHosp, date, value });
+  const d = parseDate(date);
+  if (ymKey(d) !== ymKey(cur)) cur = new Date(d.getFullYear(), d.getMonth(), 1);
+  if (more) {
+    commit('Plantão lançado', before);
+    d.setDate(d.getDate() + 1); $('sDate').value = ymd(d); shiftHint(); $('sDate').focus();
+    return;
+  }
+  $('shiftDlg').close();
+  commit(editShift ? 'Plantão atualizado' : 'Plantão lançado', before);
+});
+$('shiftDel').onclick = () => {
+  const before = snapshot();
+  S.shifts = S.shifts.filter(x => x.id !== editShift.id);
+  $('shiftDlg').close();
+  commit('Plantão excluído', before);
+};
+// recebimento
+let recvTx = null;
+function openRecv(t) {
+  recvTx = t;
+  const g = Core.shiftGroups(S)[t.shift];
+  $('recvTitle').textContent = t.desc;
+  $('recvInfo').textContent = `Esperado: ${money(g ? g.total : t.amount)}${g ? ` (${plt(g.count)})` : ''}, previsto para ${dmy(t.date)}. Se caiu outro valor, corrija abaixo.`;
+  $('rValue').value = fmtInput(t.amount); $('rDate').value = today() < t.date ? today() : (t.date < today() ? today() : t.date);
+  $('recvErr').textContent = '';
+  $('recvDlg').showModal();
+}
+$('recvForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = parseMoney($('rValue').value), date = $('rDate').value;
+  if (!(v >= 0)) { $('recvErr').textContent = 'Informe o valor recebido.'; return; }
+  if (!date) { $('recvErr').textContent = 'Informe a data.'; return; }
+  const before = snapshot(), t = S.tx.find(x => x.id === recvTx.id);
+  Object.assign(t, { amount: v, date, status: 'pago' });
+  $('recvDlg').close();
+  commit(`Recebido ${money(v)}`, before);
+});
 
 /* ---------- projeção ---------- */
 let PROJ = null;
@@ -469,7 +643,7 @@ function renderSettings() {
 }
 
 /* ---------- navigation ---------- */
-const VIEWS = ['inicio', 'lancamentos', 'faturas', 'projecao', 'metas', 'ajustes'];
+const VIEWS = ['inicio', 'lancamentos', 'faturas', 'projecao', 'plantoes', 'metas', 'ajustes'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
   VIEWS.forEach(x => $('v-' + x).hidden = x !== v);
@@ -609,7 +783,8 @@ function openTx(t, type) {
   $('fRep').checked = false; $('repNW').hidden = true; $('fRepN').value = '';
   const fromRec = t && t.rec && S.rec.find(r => r.id === t.rec);
   $('repBox').hidden = !!(t && t.rec);
-  $('fRecNote').innerHTML = fromRec ? `Este lançamento é de um recorrente; a mudança vale só para este mês. <button type="button" class="link" data-rec="${esc(fromRec.id)}">Editar o recorrente</button>` : '';
+  if (t && t.shift) { $('repBox').hidden = true; }
+  $('fRecNote').innerHTML = t && t.shift ? `Receita gerada pelos plantões. Para mudar o valor esperado, edite os plantões; se você mudar aqui, ela deixa de acompanhar os plantões. <button type="button" class="link" data-recv="${esc(t.id)}"${t.status === 'pago' ? ' hidden' : ''}>Receber</button>` : fromRec ? `Este lançamento é de um recorrente; a mudança vale só para este mês. <button type="button" class="link" data-rec="${esc(fromRec.id)}">Editar o recorrente</button>` : '';
   $('txTitle').textContent = t ? 'Editar lançamento' : 'Novo lançamento';
   $(((t ? t.type : type) || 'out') === 'in' ? 'tIn' : 'tOut').checked = true;
   $('fAmt').value = t ? fmtInput(t.amount) : '';
@@ -622,7 +797,7 @@ function openTx(t, type) {
   setStatus(t ? t.status : Core.defaultStatus($('fDate').value, today()));
   statusLabels();
   pickCat = t ? t.cat : null;
-  $('txDel').hidden = !t; $('txErr').textContent = '';
+  $('txDel').hidden = !t || !!t.shift; $('txErr').textContent = '';
   drawCatChips();
   drawPay();
   $('txDlg').showModal();
@@ -659,6 +834,8 @@ $('txForm').addEventListener('submit', e => {
   if (editTx) tx = Object.assign(S.tx.find(t => t.id === editTx.id) || {}, data);
   else S.tx.push(tx = { id: uid(), at: Date.now(), ...data });
   if (!onCard) { delete tx.card; delete tx.n; }
+  const old = editTx && before.tx.find(x => x.id === tx.id);
+  if (tx.shift && old && tx.status === 'previsto' && (old.amount !== tx.amount || old.date !== tx.date)) tx.manual = true;
   let msg = editTx ? 'Lançamento atualizado' : (data.type === 'in' ? 'Receita lançada' : onCard ? `Compra no cartão lançada${parc > 1 ? ` em ${parc}x` : ''}` : 'Despesa lançada');
   if ($('fRep').checked && !tx.rec) {
     const ym = date.slice(0, 7);
@@ -856,9 +1033,14 @@ $('loadSample').onclick = async () => {
 
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
+  const el = e.target.closest('[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
   if (!el) return;
   const d = el.dataset;
+  if (d.recv) { const t = S.tx.find(x => x.id === d.recv); if ($('txDlg').open) $('txDlg').close(); if (t) openRecv(t); return; }
+  if ('newshift' in d) { openShift(); return; }
+  if (d.shift) { const x = S.shifts.find(y => y.id === d.shift); if (x) openShift(x); return; }
+  if ('newhosp' in d) { openHosp(); return; }
+  if (d.hosp) { const h = hospById(d.hosp); if (h) openHosp(h); return; }
   if (d.invpay) {
     const before = snapshot(), was = S.invPaid[d.invpay];
     if (was) delete S.invPaid[d.invpay]; else S.invPaid[d.invpay] = today();
@@ -893,7 +1075,7 @@ document.addEventListener('click', async e => {
   else if (d.m) { const [y, m] = d.m.split('-').map(Number); cur = new Date(y, m - 1, 1); render(); }
 });
 document.addEventListener('keydown', e => {
-  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tx],[data-rec],[data-card]')) { e.preventDefault(); e.target.click(); }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tx],[data-rec],[data-card],[data-shift],[data-hosp]')) { e.preventDefault(); e.target.click(); }
 });
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
 $('q').addEventListener('input', e => { query = e.target.value; renderTx(); });

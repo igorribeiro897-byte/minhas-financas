@@ -1,7 +1,8 @@
 /* Lógica pura do app (sem DOM), usada no navegador e nos testes em Node. */
 (function (root) {
 'use strict';
-const SCHEMA = 3;
+const SCHEMA = 4;
+const MES3 = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -38,6 +39,9 @@ function migrate(input, today) {
     cats: Array.isArray(d.cats) ? d.cats : [],
     cards: (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.id && c.close >= 1 && c.close <= 31 && c.due >= 1 && c.due <= 31),
     invPaid: d.invPaid && typeof d.invPaid === 'object' && !Array.isArray(d.invPaid) ? d.invPaid : {},
+    hospitals: (Array.isArray(d.hospitals) ? d.hospitals : []).filter(h => h && h.id && h.name && h.payDay >= 1 && h.payDay <= 31)
+      .map(h => ({ ...h, value: round2(Number(h.value) || 0), delay: Math.max(0, Math.round(Number(h.delay) || 0)) })),
+    shifts: (Array.isArray(d.shifts) ? d.shifts : []).filter(x => x && x.id && x.hosp && isDate(x.date) && isFinite(x.value) && x.value >= 0),
     minBalance: d.minBalance === null || d.minBalance === undefined || d.minBalance === '' || !isFinite(d.minBalance) ? null : round2(Number(d.minBalance)),
     cardCap: isFinite(d.cardCap) && d.cardCap > 0 ? round2(Number(d.cardCap)) : 0,
     opening: d.opening && isFinite(d.opening.amount) ? { amount: round2(Number(d.opening.amount)), date: isDate(d.opening.date) ? d.opening.date : '' } : { amount: 0, date: '' }
@@ -168,6 +172,47 @@ function genRecurring(S, today, opts) {
 const pendingFor = (S, ym) => S.rec.filter(r => recActive(r, ym) && !r.done.includes(ym))
   .map(r => ({ r, ym, date: recDate(r, ym) })).sort((a, b) => a.date.localeCompare(b.date));
 
+/* ---------- plantões ---------- */
+const shiftKey = (hospId, ym) => hospId + '|' + ym;
+const ymLabel = ym => `${MES3[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4)}`;
+// Dia em que os plantões feitos no mês `compYm` são pagos: dia de pagamento do hospital, `delay` meses depois.
+const shiftPayDate = (h, compYm) => dayIn(addYm(compYm, h.delay || 0), h.payDay);
+// Soma dos plantões por hospital e mês em que foram feitos.
+function shiftGroups(S) {
+  const g = {};
+  for (const x of S.shifts || []) {
+    if (!(S.hospitals || []).some(h => h.id === x.hosp)) continue;
+    const k = shiftKey(x.hosp, x.date.slice(0, 7));
+    g[k] = g[k] || { key: k, hosp: x.hosp, ym: x.date.slice(0, 7), total: 0, count: 0 };
+    g[k].total = round2(g[k].total + x.value); g[k].count++;
+  }
+  return g;
+}
+// Mantém uma receita prevista por hospital e mês, com o total esperado e a data de pagamento.
+// Receitas já recebidas (pagas) ou ajustadas à mão nunca são alteradas.
+function syncShifts(S, opts) {
+  opts = opts || {};
+  const groups = shiftGroups(S); let changed = 0;
+  S.tx = S.tx.filter(t => {
+    if (!t.shift || t.status === 'pago' || t.manual) return true;
+    const g = groups[t.shift], h = g && S.hospitals.find(x => x.id === g.hosp);
+    if (!g || !h || !g.total) { changed++; return false; }
+    const date = shiftPayDate(h, g.ym), desc = `Plantões ${h.name} (${ymLabel(g.ym)})`;
+    if (t.amount !== g.total || t.date !== date || t.desc !== desc || t.cat !== opts.cat) {
+      Object.assign(t, { amount: g.total, date, desc }); if (opts.cat) t.cat = opts.cat; changed++;
+    }
+    return true;
+  });
+  for (const g of Object.values(groups)) {
+    if (!g.total || S.tx.some(t => t.shift === g.key)) continue;
+    const h = S.hospitals.find(x => x.id === g.hosp);
+    S.tx.push({ id: (opts.id || uid)(), at: Date.now(), type: 'in', cat: opts.cat || 'in-plantoes', amount: g.total,
+      date: shiftPayDate(h, g.ym), desc: `Plantões ${h.name} (${ymLabel(g.ym)})`, status: 'previsto', shift: g.key });
+    changed++;
+  }
+  return changed;
+}
+
 /* ---------- projeção ---------- */
 // Saldo previsto dia a dia, de hoje até o fim do 12º mês (contando o atual).
 // Parte do saldo em conta de hoje e soma, cada um na sua data:
@@ -222,7 +267,7 @@ function projection(S, today, opts) {
 }
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);
