@@ -182,7 +182,7 @@ function render() {
   $('monthLbl').textContent = cap(MESES[cur.getMonth()]) + (cur.getFullYear() !== new Date().getFullYear() ? ' ' + cur.getFullYear() : '');
   $('sample').hidden = !S.sample;
   if (genRecurring()) save();
-  renderHome(); renderBudgets(); renderInvoices(); renderTx(); renderGoals(); renderSettings();
+  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderTx(); renderGoals(); renderSettings();
 }
 
 function renderHome() {
@@ -305,6 +305,79 @@ function renderInvoices() {
   </article>`).join('');
 }
 
+/* ---------- projeção ---------- */
+let PROJ = null;
+const dmy = s => { const d = parseDate(s); return `${d.getDate()} de ${MESES[d.getMonth()]}`; };
+const mesAno = ym => { const [y, m] = ym.split('-').map(Number); return `${cap(MESES[m - 1])}${y !== new Date().getFullYear() ? ' ' + y : ''}`; };
+function renderProjection() {
+  PROJ = Core.projection(S, today(), { min: S.minBalance });
+  const P = PROJ, low = P.days.reduce((a, d) => d.bal < a.bal ? d : a, P.days[0]);
+  const bad = P.months.filter(m => m.below);
+  if (document.activeElement !== $('minIn')) $('minIn').value = S.minBalance === null ? '' : (S.minBalance < 0 ? '-' : '') + (fmtInput(Math.abs(S.minBalance)) || '0,00');
+  $('projHint').textContent = `Do saldo em conta de hoje até ${dmy(P.days.at(-1).date)}, com previstos, recorrentes, parcelas e faturas de cartão.`;
+  // home
+  let h = `<p class="pbig${low.bal < 0 ? ' neg' : ''}">${esc(money(low.bal))}</p><p class="hint">Menor saldo previsto, em ${dmy(low.date)}${low.date.slice(0, 4) !== today().slice(0, 4) ? ' de ' + low.date.slice(0, 4) : ''}.</p>`;
+  if (S.minBalance === null) h += `<p class="hint">Defina um saldo mínimo na <a href="#projecao" class="link">projeção</a> para receber alertas.</p>`;
+  else if (bad.length) h += `<div class="palert">${bad.slice(0, 3).map(m => `<p class="bad">${ICON_OVER}<span>${esc(mesAno(m.ym))}: cai para ${esc(money(m.min))} no dia ${parseDate(m.minDate).getDate()}</span></p>`).join('')}${bad.length > 3 ? `<p class="hint">e mais ${bad.length - 3} ${bad.length - 3 > 1 ? 'meses' : 'mês'}.</p>` : ''}</div>`;
+  else h += `<div class="palert"><p>${ICON_OK}<span>Fica acima do mínimo de ${esc(money(S.minBalance))} nos próximos 12 meses.</span></p></div>`;
+  $('homeProj').innerHTML = h;
+  // tabela
+  const num = v => v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  $('projTbl').innerHTML = '<tr><th>Mês</th><th>Menor saldo (R$)</th><th>Dia</th><th>Fim (R$)</th></tr>' + P.months.map(m => `<tr class="${m.below ? 'below' : ''}">
+    <td>${m.below ? ICON_OVER : ''}${MESES[Number(m.ym.slice(5)) - 1].slice(0, 3)}/${m.ym.slice(2, 4)}</td><td class="${m.min < 0 ? 'neg' : ''}">${num(m.min)}</td><td>${parseDate(m.minDate).getDate()}</td><td class="${m.end < 0 ? 'neg' : ''}">${num(m.end)}</td></tr>`).join('');
+  if (!$('v-projecao').hidden) drawProj();
+}
+function niceStep(span) {
+  const raw = span / 4, p = 10 ** Math.floor(Math.log10(raw || 1)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+}
+const kfmt = v => Math.abs(v) >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : Math.round(v).toLocaleString('pt-BR');
+function drawProj() {
+  const svg = $('projSvg'), W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !PROJ) return;
+  const P = PROJ, n = P.days.length, vals = P.days.map(d => d.bal);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (P.min !== null) { lo = Math.min(lo, P.min); hi = Math.max(hi, P.min); }
+  if (hi === lo) { hi += 100; lo -= 100; }
+  const padv = (hi - lo) * 0.08; lo -= padv; hi += padv;
+  const st = niceStep(hi - lo); lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st;
+  const L = 58, R = 10, T = 14, B = 26;
+  const x = i => L + (n > 1 ? i / (n - 1) : 0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = '<g class="grid">';
+  for (let v = lo; v <= hi + st / 2; v += st) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${kfmt(v)}</text>`;
+  g += '</g>';
+  if (lo < 0 && hi > 0) g += `<line class="zero" x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}"/>`;
+  // meses no eixo
+  const step = W < 520 ? 2 : 1; let mi = 0;
+  P.days.forEach((d, i) => { if (d.date.endsWith('-01') || i === 0) { if (mi++ % step === 0) { const mm = MESES[Number(d.date.slice(5, 7)) - 1].slice(0, 3); g += `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : 'middle'}">${mm}</text>`; } } });
+  if (P.min !== null) g += `<line class="minl" x1="${L}" x2="${W - R}" y1="${y(P.min)}" y2="${y(P.min)}"/><text class="minlab" x="${W - R}" y="${y(P.min) - 6}" text-anchor="end">Mínimo ${esc(money(P.min))}</text>`;
+  g += `<path class="line" d="${P.days.map((d, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(d.bal).toFixed(1)).join('')}"/>`;
+  P.months.filter(m => m.below).forEach(m => { const i = P.days.findIndex(d => d.date === m.minDate); g += `<circle class="low" cx="${x(i)}" cy="${y(m.min)}" r="5"/>`; });
+  g += `<line class="xh" id="pxh" y1="${T}" y2="${H - B}" visibility="hidden"/><circle class="xd" id="pxd" r="5" visibility="hidden"/><rect id="phit" x="${L}" y="0" width="${W - L - R}" height="${H}" fill="transparent"/>`;
+  svg.innerHTML = g;
+  const hit = $('phit'), xh = $('pxh'), xd = $('pxd'), tip = $('tip');
+  const move = e => {
+    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round((e.clientX - r.left - L) / (W - L - R) * (n - 1)))), d = P.days[i];
+    xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xd.setAttribute('cx', x(i)); xd.setAttribute('cy', y(d.bal));
+    xh.setAttribute('visibility', 'visible'); xd.setAttribute('visibility', 'visible');
+    tip.textContent = `${dmy(d.date)} de ${d.date.slice(0, 4)}\nSaldo previsto: ${money(d.bal)}`; tip.style.whiteSpace = 'pre-line'; tip.hidden = false;
+    const tr = tip.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(innerWidth - tr.width - 8, e.clientX - tr.width / 2)) + 'px';
+    tip.style.top = Math.max(8, r.top + y(d.bal) - tr.height - 14) + 'px';
+  };
+  const out = () => { xh.setAttribute('visibility', 'hidden'); xd.setAttribute('visibility', 'hidden'); tip.hidden = true; };
+  hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
+  hit.addEventListener('pointerleave', out); hit.addEventListener('pointerup', e => { if (e.pointerType === 'touch') setTimeout(out, 1500); });
+}
+const projRO = new ResizeObserver(() => drawProj());
+projRO.observe($('projSvg'));
+$('minIn').addEventListener('change', e => {
+  const raw = e.target.value.trim(), v = raw ? parseMoney(raw) : null;
+  if (raw && !isFinite(v)) { toast('Valor inválido'); renderProjection(); return; }
+  S.minBalance = v;
+  commit(v === null ? 'Sem saldo mínimo' : `Alerta abaixo de ${money(v)}`);
+});
+
 function renderTx() {
   let pend = pendingFor(ymKey(cur));
   if (filter !== 'all') pend = pend.filter(p => p.r.type === filter);
@@ -396,12 +469,13 @@ function renderSettings() {
 }
 
 /* ---------- navigation ---------- */
-const VIEWS = ['inicio', 'lancamentos', 'faturas', 'metas', 'ajustes'];
+const VIEWS = ['inicio', 'lancamentos', 'faturas', 'projecao', 'metas', 'ajustes'];
 function route() {
   const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'inicio';
   VIEWS.forEach(x => $('v-' + x).hidden = x !== v);
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
-  document.querySelector('.top').hidden = v === 'ajustes' || v === 'metas';
+  document.querySelector('.top').hidden = v === 'ajustes' || v === 'metas' || v === 'projecao';
+  if (v === 'projecao') requestAnimationFrame(drawProj);
   window.scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
@@ -827,6 +901,7 @@ $('q').addEventListener('input', e => { query = e.target.value; renderTx(); });
 /* tooltips (hover on pointer devices, tap-and-hold friendly via title fallback) */
 const tip = $('tip');
 document.addEventListener('pointermove', e => {
+  if (e.target.id === 'phit') return; // tooltip do gráfico de projeção
   const el = e.target.closest?.('[data-tip]');
   if (!el || e.pointerType === 'touch') { tip.hidden = true; return; }
   tip.textContent = el.dataset.tip; tip.style.whiteSpace = 'pre-line'; tip.hidden = false;

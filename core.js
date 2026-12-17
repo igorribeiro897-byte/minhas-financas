@@ -38,6 +38,7 @@ function migrate(input, today) {
     cats: Array.isArray(d.cats) ? d.cats : [],
     cards: (Array.isArray(d.cards) ? d.cards : []).filter(c => c && c.id && c.close >= 1 && c.close <= 31 && c.due >= 1 && c.due <= 31),
     invPaid: d.invPaid && typeof d.invPaid === 'object' && !Array.isArray(d.invPaid) ? d.invPaid : {},
+    minBalance: d.minBalance === null || d.minBalance === undefined || d.minBalance === '' || !isFinite(d.minBalance) ? null : round2(Number(d.minBalance)),
     cardCap: isFinite(d.cardCap) && d.cardCap > 0 ? round2(Number(d.cardCap)) : 0,
     opening: d.opening && isFinite(d.opening.amount) ? { amount: round2(Number(d.opening.amount)), date: isDate(d.opening.date) ? d.opening.date : '' } : { amount: 0, date: '' }
   };
@@ -167,8 +168,61 @@ function genRecurring(S, today, opts) {
 const pendingFor = (S, ym) => S.rec.filter(r => recActive(r, ym) && !r.done.includes(ym))
   .map(r => ({ r, ym, date: recDate(r, ym) })).sort((a, b) => a.date.localeCompare(b.date));
 
+/* ---------- projeção ---------- */
+// Saldo previsto dia a dia, de hoje até o fim do 12º mês (contando o atual).
+// Parte do saldo em conta de hoje e soma, cada um na sua data:
+//  - lançamentos previstos fora do cartão (atrasados contam hoje) e pagos com data futura;
+//  - próximos meses de recorrentes e parcelas ainda não lançados;
+//  - faturas de cartão não pagas (ou pagas com vencimento futuro), no vencimento; atrasadas contam hoje.
+function projection(S, today, opts) {
+  opts = opts || {};
+  const months = opts.months || 12, ym0 = today.slice(0, 7), ymEnd = addYm(ym0, months - 1), end = endOfMonth(ymEnd);
+  const from = S.opening && S.opening.date || '';
+  const start = from && from > today ? from : today;
+  // recorrentes ainda não lançados viram lançamentos virtuais
+  const virt = [];
+  for (const r of S.rec || []) {
+    for (let ym = r.start > ym0 ? r.start : ym0, g = 0; ym <= ymEnd && g < 600; ym = addYm(ym, 1), g++) {
+      if (!recActive(r, ym) || r.done.includes(ym)) continue;
+      const t = { id: 'v-' + r.id + '-' + ym, type: r.type, amount: r.amount, date: recDate(r, ym), status: 'previsto', virtual: true };
+      if (r.card) { t.card = r.card; t.n = 1; t.status = 'pago'; }
+      virt.push(t);
+    }
+  }
+  const V = { ...S, tx: S.tx.concat(virt) };
+  const ev = {};
+  const add = (date, v) => { if (date > end || (from && date < from)) return; const d = date < start ? start : date; ev[d] = (ev[d] || 0) + v; };
+  for (const t of V.tx) {
+    if (cardOf(V, t)) continue;
+    if (t.status === 'pago' && t.date <= today) continue; // já está no saldo de hoje
+    add(t.date, t.type === 'in' ? t.amount : -t.amount);
+  }
+  const inv = {};
+  for (const i of cardItems(V)) inv[i.key] = (inv[i.key] || 0) + i.amount;
+  for (const [key, total] of Object.entries(inv)) {
+    const [cardId, dueYm] = key.split('|'), card = V.cards.find(c => c.id === cardId);
+    const due = invoiceDates(card, dueYm).dueDate;
+    if ((S.invPaid || {})[key] && due <= today) continue; // já saiu do saldo
+    add(due, -total);
+  }
+  let bal = from && from > today ? ((S.opening && S.opening.amount) || 0) : accountBalance(S, today);
+  const days = [], byMonth = {};
+  for (let d = parseDate(start); ; d.setDate(d.getDate() + 1)) {
+    const ds = ymd(d);
+    if (ds > end) break;
+    bal = round2(bal + (ev[ds] || 0));
+    days.push({ date: ds, bal });
+    const ym = ds.slice(0, 7), m = byMonth[ym];
+    if (!m) byMonth[ym] = { ym, min: bal, minDate: ds, end: bal };
+    else { if (bal < m.min) { m.min = bal; m.minDate = ds; } m.end = bal; }
+  }
+  const min = opts.min === null || opts.min === undefined ? null : opts.min;
+  const list = Object.values(byMonth).map(m => ({ ...m, below: min !== null && m.min < min }));
+  return { start, base: days.length ? round2(days[0].bal - (ev[days[0].date] || 0)) : 0, days, months: list, min };
+}
+
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

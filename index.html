@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minhas finanças</title>
-<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
+<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras, e projeção do saldo dia a dia para 12 meses com alerta de saldo mínimo. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
 <meta name="theme-color" content="#00a86b">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
@@ -18,6 +18,7 @@
     <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
     <a href="#lancamentos" data-v="lancamentos"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Lançamentos</span></a>
     <a href="#faturas" data-v="faturas" class="rail"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg><span>Faturas</span></a>
+    <a href="#projecao" data-v="projecao" class="rail"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 3 8-8"/><path d="M3 21h18"/></svg><span>Projeção</span></a>
     <button class="fab" id="fab" type="button" aria-label="Novo lançamento"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Lançar</span></button>
     <a href="#metas" data-v="metas"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".5"/></svg><span>Metas</span></a>
     <a href="#ajustes" data-v="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span>Ajustes</span></a>
@@ -72,6 +73,11 @@
         </article>
 
         <article class="card">
+          <div class="card-h"><h2>Próximos 12 meses</h2><a href="#projecao" class="link">Ver projeção</a></div>
+          <div id="homeProj"></div>
+        </article>
+
+        <article class="card">
           <div class="card-h"><h2>Faturas do mês</h2><a href="#faturas" class="link">Ver faturas</a></div>
           <div id="homeInv"></div>
         </article>
@@ -115,6 +121,23 @@
       <p class="hint" id="invHint"></p>
       <div id="capBox"></div>
       <div id="invList" class="goals"></div>
+    </section>
+
+    <!-- PROJEÇÃO -->
+    <section class="view" id="v-projecao" hidden>
+      <h2 class="h">Saldo previsto</h2>
+      <p class="hint" id="projHint"></p>
+      <div class="grid one">
+        <article class="card">
+          <label class="fld minfld"><span>Avisar se o saldo ficar abaixo de</span><div class="amt"><div><b>R$</b><input id="minIn" inputmode="decimal" placeholder="sem mínimo" aria-label="Saldo mínimo para alerta"></div></div></label>
+          <div class="pchart"><svg id="projSvg" role="img" aria-label="Gráfico do saldo previsto dia a dia nos próximos 12 meses"></svg></div>
+          <p class="hint">Toque ou passe o dedo no gráfico para ver o saldo de cada dia.</p>
+        </article>
+        <article class="card">
+          <h2>Mês a mês</h2>
+          <div class="scroll"><table id="projTbl"></table></div>
+        </article>
+      </div>
     </section>
 
     <!-- METAS -->
