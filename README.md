@@ -37,7 +37,6 @@ Opcional, em **Ajustes → Sincronização entre aparelhos** (`sync.js`, sem bib
 - **Criptografia no aparelho:** os dados são cifrados com AES-256-GCM antes de sair do aparelho. A chave vem de uma frase-senha (PBKDF2-SHA256, 600 mil iterações) que nunca é enviada nem salva; no aparelho fica só a chave derivada, não exportável, no IndexedDB. Se a frase-senha for esquecida, os dados da nuvem não podem ser recuperados.
 - **Banco:** uma linha por usuário na tabela `financas`, com RLS (cada conta só lê e grava a própria linha), permissões só para `authenticated` e uma versão que precisa avançar de 1 em 1 (um aparelho desatualizado não sobrescreve a nuvem).
 - **Proteções:** baixa um backup .json antes da primeira sincronização; um aparelho vazio nunca sobrescreve a nuvem; mudanças em itens diferentes são juntadas, e o mesmo item mudado em dois aparelhos faz o app perguntar qual versão fica.
-- `teste-acesso.html` confere, com uma segunda conta, que outra conta não lê, não altera e não apaga os dados de ninguém.
 
 A URL do projeto e a chave *publishable* no código são públicas por natureza. Chaves secretas (`service_role`/`secret`) e a senha do banco nunca devem entrar no repositório.
 
