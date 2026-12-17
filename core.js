@@ -146,6 +146,15 @@ function monthTotals(S, ym) {
   return r;
 }
 const defaultStatus = (date, today) => date <= today ? 'pago' : 'previsto';
+// Só o que já foi pago e recebido no mês (ignora os previstos).
+function monthPaid(S, ym) {
+  let inc = 0, out = 0;
+  for (const t of S.tx) {
+    if (t.date.slice(0, 7) !== ym || t.status === 'previsto') continue;
+    if (t.type === 'in') inc += t.amount; else out += t.amount;
+  }
+  return { inc: round2(inc), out: round2(out) };
+}
 
 /* ---------- recorrentes e parcelas ---------- */
 const recDate = (r, ym) => `${ym}-${pad(Math.min(r.day, lastDay(ym)))}`;
@@ -266,6 +275,25 @@ function projection(S, today, opts) {
   const list = Object.values(byMonth).map(m => ({ ...m, below: min !== null && m.min < min }));
   return { start, base: days.length ? round2(days[0].bal - (ev[days[0].date] || 0)) : 0, days, months: list, min };
 }
+// Resumo para a tela inicial, a partir da projeção do saldo em conta:
+// saldo previsto no fim do mês ym e o menor saldo (com a data) dos próximos `days` dias
+// (no mês atual) ou do próprio mês (meses futuros). Meses passados ou além de 12 meses: null.
+function homeForecast(S, today, ym, opts) {
+  opts = opts || {};
+  const span = opts.days || 30, ym0 = today.slice(0, 7);
+  if (ym < ym0 || diffYm(ym0, ym) >= 12) return null;
+  const P = projection(S, today, { months: Math.max(diffYm(ym0, ym) + 1, 3), min: opts.min });
+  const m = P.months.find(x => x.ym === ym);
+  if (!m) return null;
+  let low;
+  if (ym === ym0) {
+    const lim = parseDate(today); lim.setDate(lim.getDate() + span);
+    const limS = ymd(lim);
+    for (const d of P.days) { if (d.date > limS) break; if (!low || d.bal < low.bal) low = { bal: d.bal, date: d.date }; }
+  } else low = { bal: m.min, date: m.minDate };
+  const min = opts.min === null || opts.min === undefined ? null : opts.min;
+  return { end: m.end, low, span: ym === ym0 ? span : 0, below: !!low && min !== null && low.bal < min };
+}
 
 /* ---------- exportação ---------- */
 // CSV no formato que o Excel e o Google Planilhas em português abrem direto: separador ";" e vírgula decimal.
@@ -289,7 +317,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

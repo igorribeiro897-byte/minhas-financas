@@ -194,6 +194,19 @@ function render() {
   renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderBackupInfo(); renderGoals(); renderSettings(); renderSync();
 }
 
+// Valores do topo sempre em uma linha: se não couberem na coluna, a fonte diminui (igual nos três, para ficarem alinhados).
+function fitHero() {
+  const els = ['hIn', 'hOut', 'hAll'].map($);
+  els.forEach(e => { e.style.fontSize = ''; });
+  let size = parseFloat(getComputedStyle(els[0]).fontSize);
+  for (const e of els) if (e.scrollWidth > e.clientWidth + 0.5) size = Math.min(size, parseFloat(getComputedStyle(e).fontSize) * e.clientWidth / e.scrollWidth);
+  size = Math.max(12, Math.floor(size * 10) / 10 - 0.2);
+  if (els.some(e => e.scrollWidth > e.clientWidth + 0.5)) els.forEach(e => { e.style.fontSize = size + 'px'; });
+  const big = $('hBal'); big.style.fontSize = '';
+  if (big.scrollWidth > big.clientWidth + 0.5) big.style.fontSize = Math.max(24, parseFloat(getComputedStyle(big).fontSize) * big.clientWidth / big.scrollWidth - 0.5) + 'px';
+}
+let fitT; addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(fitHero, 100); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitHero());
 function renderHome() {
   const tx = monthTx(cur), T = Core.monthTotals(S, ymKey(cur));
   const inc = T.inc, out = T.out, bal = T.bal;
@@ -203,10 +216,15 @@ function renderHome() {
   $('hOut').textContent = money(out);
   $('hAll').textContent = all === null ? '—' : money(all);
   $('hAll').title = all === null ? 'Antes da data do saldo inicial' : 'Saldo inicial + lançamentos pagos até o fim do mês';
-  const isNow = ymKey(cur) === ymKey(new Date());
-  $('hBalNote').textContent = !tx.length ? 'Nenhum lançamento neste mês ainda.'
-    : bal >= 0 ? (isNow ? 'Você ainda tem ' + money(bal) + ' para usar este mês.' : 'Sobraram ' + money(bal) + ' neste mês.')
-    : 'Você gastou ' + money(-bal) + ' a mais do que recebeu.';
+  // Previsão pelo saldo em conta (a mesma da tela Projeção): conta previstos, recorrentes e faturas de cartão nas datas certas.
+  const F = Core.homeForecast(S, today(), ymKey(cur), { min: S.minBalance });
+  const note = $('hBalNote'); note.innerHTML = '';
+  const line = (txt, strong) => { const el = document.createElement('span'); el.className = 'ln'; el.textContent = txt;
+    if (strong) { const b = document.createElement('b'); b.textContent = strong; el.append(b); } note.append(el); };
+  if (F) {
+    line('Saldo previsto no fim do mês: ', money(F.end));
+    if (F.low) line((F.span ? `Menor saldo nos próximos ${F.span} dias: ` : 'Menor saldo do mês: '), `${money(F.low.bal)} em ${dm(F.low.date)}` + (F.below ? ' (abaixo do seu mínimo)' : ''));
+  } else line(!tx.length ? 'Nenhum lançamento neste mês.' : bal >= 0 ? 'Sobraram ' + money(bal) + ' neste mês.' : 'Você gastou ' + money(-bal) + ' a mais do que recebeu.');
   const pend = ymKey(cur) >= ymKey(new Date()) ? pendingFor(ymKey(cur)) : [];
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
@@ -214,11 +232,14 @@ function renderHome() {
   if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
   const invDue = Core.invoicesFor(S, ymKey(cur), today()).filter(f => !f.paid && f.total > 0);
   if (invDue.length) lines.push(`Faturas de cartão a pagar neste mês: ${money(invDue.reduce((a, f) => a + f.total, 0))}.`);
-  if (pend.length) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
+  if (pend.length && !F) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
   $('hProj').textContent = lines.join(' ');
-  const pct = inc ? Math.min(100, out / inc * 100) : (out ? 100 : 0);
+  // Só o que já foi pago e recebido (previstos ficam de fora).
+  const PD = Core.monthPaid(S, ymKey(cur));
+  const pct = PD.inc ? Math.min(100, PD.out / PD.inc * 100) : (PD.out ? 100 : 0);
   $('hSpentBar').style.width = pct + '%';
-  $('hSpentTxt').textContent = inc ? `Gastou ${Math.round(out / inc * 100)}% do que recebeu` : (out ? 'Sem receitas lançadas neste mês' : '');
+  $('hSpentTxt').textContent = PD.inc ? `Gastou ${Math.round(PD.out / PD.inc * 100)}% do que já recebeu (só pagos e recebidos)` : (PD.out ? 'Nada recebido ainda neste mês' : '');
+  fitHero();
 
   // categories (ranked horizontal bars)
   const by = {};
