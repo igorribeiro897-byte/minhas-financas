@@ -10,13 +10,15 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Cartões de crédito: faturas por mês de vencimento, parcelas nas faturas seguintes e teto mensal de compras
 - Projeção do saldo dia a dia para 12 meses, com o menor saldo de cada mês e alerta de saldo mínimo
 - Plantões: hospitais com valor, dia de pagamento e atraso; a receita prevista cai no mês certo e o valor real é ajustado ao receber
+- Funciona como app no celular (PWA): ícone na tela inicial e uso sem internet
+- Backup em arquivo .json, exportação para planilha (CSV) e lembrete quando o último backup tem mais de 7 dias
 - Metas de economia com quanto falta e quanto guardar por mês
 - Modo escuro, visual pensado para celular e tablet
 - Dados salvos no navegador (localStorage), com backup e importação em Ajustes
 
 ## Como usar
 
-Abra o `index.html` no navegador ou publique a pasta em qualquer hospedagem estática (por exemplo, GitHub Pages).
+Publique a pasta em qualquer hospedagem estática com HTTPS (por exemplo, GitHub Pages) e abra no navegador. No celular, use “Adicionar à tela inicial”. Abrindo o `index.html` direto do disco o app funciona, mas sem o modo offline.
 
 Os dados ficam apenas no navegador de cada aparelho. Use **Ajustes → Copiar backup** para guardar uma cópia.
 

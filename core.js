@@ -266,8 +266,29 @@ function projection(S, today, opts) {
   return { start, base: days.length ? round2(days[0].bal - (ev[days[0].date] || 0)) : 0, days, months: list, min };
 }
 
+/* ---------- exportação ---------- */
+// CSV no formato que o Excel e o Google Planilhas em português abrem direto: separador ";" e vírgula decimal.
+function toCSV(S, names) {
+  names = names || {};
+  const cat = id => (names.cat && names.cat(id)) || '', card = id => (names.card && names.card(id)) || '';
+  const q = v => { v = String(v == null ? '' : v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const num = v => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
+  const head = ['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Situação', 'Cartão', 'Parcelas'];
+  const rows = S.tx.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.at || 0) - (b.at || 0)).map(t => [
+    t.date.split('-').reverse().join('/'), t.type === 'in' ? 'Receita' : 'Despesa', cat(t.cat), t.desc || '',
+    (t.type === 'in' ? '' : '-') + num(t.amount),
+    t.card ? 'Cartão' : t.status === 'previsto' ? (t.type === 'in' ? 'A receber' : 'A pagar') : (t.type === 'in' ? 'Recebido' : 'Pago'),
+    t.card ? card(t.card) : '', t.card ? (t.n || 1) : ''
+  ]);
+  return [head].concat(rows).map(r => r.map(q).join(';')).join('\r\n');
+}
+// Dias entre duas datas AAAA-MM-DD (b − a).
+const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
+// Lembrete de backup: sem backup, ou o último tem mais de 7 dias, e não foi adiado para depois de hoje.
+const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
+
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, cardSpend, paidInvoices, monthTotals, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

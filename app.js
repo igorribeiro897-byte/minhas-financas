@@ -190,7 +190,7 @@ function render() {
   if (S.hospitals.length && !S.cats.some(c => c.id === PLANT_CAT)) { S.cats.push({ id: PLANT_CAT, name: 'Plantões', type: 'in', color: 2 }); ch++; }
   ch += Core.syncShifts(S, { cat: PLANT_CAT });
   if (ch) save();
-  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderGoals(); renderSettings();
+  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderBackupInfo(); renderGoals(); renderSettings();
 }
 
 function renderHome() {
@@ -996,9 +996,48 @@ $('opForm').addEventListener('submit', e => {
   commit('Saldo inicial salvo', before);
 });
 
+/* backup em arquivo, CSV e lembrete */
+const BK_LAST = 'financas.ultimoBackup', BK_SNOOZE = 'financas.lembreteBackup';
+function markBackup() { lsSet(BK_LAST, today()); lsSet(BK_SNOOZE, ''); renderBackupInfo(); }
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+function renderBackupInfo() {
+  const last = lsGet(BK_LAST) || '', t = today();
+  $('bkLast').textContent = last ? `Último backup: ${last.split('-').reverse().join('/')} (${Core.daysBetween(last, t) === 0 ? 'hoje' : 'há ' + Core.daysBetween(last, t) + ' dia' + (Core.daysBetween(last, t) > 1 ? 's' : '')}).` : 'Nenhum backup feito neste aparelho ainda.';
+  const due = !S.sample && S.tx.length > 0 && Core.backupDue(last, t, lsGet(BK_SNOOZE) || '');
+  $('bkNag').hidden = !due;
+  if (due) $('bkNagT').textContent = (last ? `Seu último backup foi há ${Core.daysBetween(last, t)} dias.` : 'Você ainda não fez nenhum backup.') + ' Os dados ficam só neste aparelho.';
+}
+function downloadBackup() {
+  download(`financas-backup-${today()}.json`, JSON.stringify(S, null, 1), 'application/json');
+  markBackup(); toast('Backup baixado. Guarde o arquivo em um lugar seguro.');
+}
+$('dlBk').onclick = downloadBackup;
+$('bkNow').onclick = downloadBackup;
+$('bkLater').onclick = () => { const d = parseDate(today()); d.setDate(d.getDate() + 1); lsSet(BK_SNOOZE, ymd(d)); renderBackupInfo(); };
+$('dlCsv').onclick = () => {
+  download(`financas-lancamentos-${today()}.csv`, '\ufeff' + Core.toCSV(S, { cat: id => catById(id).name, card: id => (cardById(id) || {}).name || '' }), 'text/csv;charset=utf-8');
+  toast('Planilha exportada');
+};
+
+/* app instalável e offline */
+let installEvt = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('installBtn').hidden = false; });
+$('installBtn').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('installBtn').hidden = true; };
+addEventListener('appinstalled', () => { $('installBtn').hidden = true; toast('App instalado'); });
+if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) $('pwaState').textContent = 'Você está usando o app instalado. Ele funciona mesmo sem internet.';
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
+    if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone)) $('pwaState').textContent = 'Pronto para funcionar sem internet. Adicione à tela inicial para abrir como um aplicativo.';
+  }).catch(() => {});
+}
+
 $('copyBk').onclick = async () => {
   const txt = JSON.stringify(S);
-  try { await navigator.clipboard.writeText(txt); toast('Backup copiado. Cole em um arquivo ou nota.'); }
+  try { await navigator.clipboard.writeText(txt); markBackup(); toast('Backup copiado. Cole em um arquivo ou nota.'); }
   catch (e) { $('pasteBk').value = txt; $('pasteBk').select(); toast('Selecionei o backup no campo abaixo: copie-o'); }
 };
 function importText(txt) {

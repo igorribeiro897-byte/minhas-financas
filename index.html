@@ -4,8 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Minhas finanças</title>
-<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras, controle de plantões por hospital com receita prevista no mês certo, e projeção do saldo dia a dia para 12 meses com alerta de saldo mínimo. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
+<meta name="claude:search" content="App de finanças pessoais para lançar receitas e despesas por categoria, ver o saldo do mês, gráficos de para onde vai o dinheiro e o progresso de metas de economia. Tem orçamento mensal por categoria com alertas de limite lançamentos recorrentes ou parcelados, cartões de crédito com faturas por mês e teto de compras, controle de plantões por hospital com receita prevista no mês certo, e projeção do saldo dia a dia para 12 meses com alerta de saldo mínimo. Funciona offline como app no celular, com backup em arquivo e exportação para planilha. Visual limpo em branco, verde-esmeralda e rosa, com modo escuro, pensado para celular e tablet. Parecido com um controle de gastos ou planilha de orçamento doméstico; os dados ficam salvos no navegador.">
 <meta name="theme-color" content="#00a86b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanças">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
 <link rel="stylesheet" href="style.css">
@@ -38,6 +44,12 @@
     <div id="sample" class="sample" hidden>
       <span>Você está vendo dados de exemplo.</span>
       <button type="button" class="link" id="clearSample">Apagar e começar do zero</button>
+    </div>
+
+    <div id="bkNag" class="sample" hidden>
+      <span id="bkNagT"></span>
+      <button type="button" class="link" id="bkNow">Baixar backup agora</button>
+      <button type="button" class="link" id="bkLater">Lembrar amanhã</button>
     </div>
 
     <!-- INÍCIO -->
@@ -202,9 +214,14 @@
         </article>
         <article class="card">
           <h2>Backup dos dados</h2>
-          <p class="hint">Os dados ficam só neste navegador. Copie o backup e guarde em um lugar seguro, ou importe um backup salvo antes.</p>
+          <p class="hint">Os dados ficam só neste aparelho. Baixe o backup e guarde em um lugar seguro (Drive, e-mail para você mesmo), ou importe um backup salvo antes.</p>
+          <p class="hint" id="bkLast"></p>
           <div class="row">
-            <button type="button" class="btn" id="copyBk">Copiar backup</button>
+            <button type="button" class="btn" id="dlBk">Baixar backup (.json)</button>
+            <button type="button" class="btn ghost" id="dlCsv">Exportar planilha (CSV)</button>
+          </div>
+          <div class="row">
+            <button type="button" class="btn ghost" id="copyBk">Copiar backup</button>
             <label class="btn ghost file">Importar arquivo<input type="file" id="fileBk" accept=".json,application/json,text/plain"></label>
           </div>
           <textarea id="pasteBk" rows="3" placeholder="…ou cole aqui o texto do backup" aria-label="Colar backup"></textarea>
@@ -214,6 +231,12 @@
           <h2>Recorrentes e parcelas</h2>
           <p class="hint">Lançamentos que se repetem todo mês. Eles são lançados sozinhos no dia certo.</p>
           <ul id="recList" class="txlist"></ul>
+        </article>
+        <article class="card">
+          <h2>Instalar no celular</h2>
+          <p class="hint" id="pwaState">Adicione o app à tela inicial para abrir como um aplicativo e usar sem internet.</p>
+          <button type="button" class="btn em" id="installBtn" hidden>Instalar app</button>
+          <p class="hint"><b>iPhone/iPad:</b> no Safari, toque em Compartilhar e depois em “Adicionar à Tela de Início”.<br><b>Android:</b> no Chrome, toque no menu ⋮ e depois em “Instalar app” ou “Adicionar à tela inicial”.</p>
         </article>
         <article class="card danger">
           <h2>Recomeçar</h2>
