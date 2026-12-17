@@ -6,6 +6,7 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Saldo do mês, gráfico de gastos por categoria e comparação dos últimos 6 meses
 - Orçamento mensal por categoria, com alertas
 - Lançamentos recorrentes e parcelados
+- Saldo inicial com data e situação de cada lançamento (pago ou previsto)
 - Metas de economia com quanto falta e quanto guardar por mês
 - Modo escuro, visual pensado para celular e tablet
 - Dados salvos no navegador (localStorage), com backup e importação em Ajustes
@@ -15,3 +16,19 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 Abra o `index.html` no navegador ou publique a pasta em qualquer hospedagem estática (por exemplo, GitHub Pages).
 
 Os dados ficam apenas no navegador de cada aparelho. Use **Ajustes → Copiar backup** para guardar uma cópia.
+
+## Dados e privacidade
+
+Os dados ficam só no navegador (`localStorage`, chave `financas.v2`). Ao atualizar de uma versão antiga, o app converte os dados de `financas.v1` e guarda uma cópia intacta em `financas.v1.copia`.
+
+Este repositório é público: nunca coloque dados reais (backups, exportações) nele. O `.gitignore` já bloqueia arquivos de backup e CSV.
+
+## Testes
+
+A lógica de cálculo fica em `core.js` e tem testes automáticos com dados fictícios:
+
+```bash
+npm test
+```
+
+Não precisa instalar nada além do Node.js 18 ou mais novo.

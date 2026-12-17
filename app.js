@@ -1,27 +1,14 @@
 {
-const KEY = 'financas.v1';
+const KEY = 'financas.v2', OLD_KEY = 'financas.v1';
+const { pad, ymd, ymKey, parseDate, addYm, parseMoney, uid } = Core;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const brl = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'BRL'});
 const money = v => brl.format(v || 0);
 const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const pad = n => String(n).padStart(2, '0');
-const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const today = () => ymd(new Date());
-const ymKey = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}`;
-const parseDate = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d || 1); };
-const parseMoney = s => {
-  s = String(s || '').replace(/[R$\s]/g, '');
-  if (!s) return NaN;
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-  const n = Number(s);
-  return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
-};
 const fmtInput = v => v ? v.toFixed(2).replace('.', ',') : '';
-const addYm = (ym, n) => { const [y, m] = ym.split('-').map(Number); return ymKey(new Date(y, m - 1 + n, 1)); };
-const diffYm = (a, b) => { const [ay, am] = a.split('-').map(Number), [by, bm] = b.split('-').map(Number); return (by - ay) * 12 + bm - am; };
 
 /* ---------- state ---------- */
 const DEF_CATS = [
@@ -30,7 +17,7 @@ const DEF_CATS = [
   ['Salário','in',5],['Freelance','in',0],['Investimentos','in',6],['Outros','in',8]
 ];
 function freshState() {
-  return { v:1, sample:false, tx:[], goals:[], rec:[],
+  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' },
     cats: DEF_CATS.map(([name,type,color]) => ({ id: type + '-' + name.toLowerCase().normalize('NFD').replace(/[^a-z]/g,''), name, type, color })) };
 }
 function sampleState() {
@@ -39,7 +26,7 @@ function sampleState() {
   const add = (mOff, day, type, cat, amount, desc) => {
     const d = new Date(Y, M - mOff, day);
     if (mOff === 0 && day > now.getDate()) return;
-    s.tx.push({ id: uid(), type, cat: type + '-' + cat, amount, desc, date: ymd(d), at: Date.now() });
+    s.tx.push({ id: uid(), type, cat: type + '-' + cat, amount, desc, date: ymd(d), at: Date.now(), status: 'pago' });
   };
   for (let m = 0; m < 6; m++) {
     const k = 1 + (m % 3) * 0.04;
@@ -59,6 +46,9 @@ function sampleState() {
     add(m, 9, 'out', 'metas', 500, 'Reserva de emergência');
   }
   add(0, 2, 'out', 'compras', 89.9, 'Farmácia');
+  const bill = ymd(new Date(Y, M, 28));
+  s.tx.push({ id: uid(), type: 'out', cat: 'out-contas', amount: 79.9, desc: 'Conta de celular', date: bill, at: Date.now(), status: Core.defaultStatus(bill, ymd(now)) });
+  s.opening = { amount: 2500, date: ymd(new Date(Y, M - 5, 1)) };
   const y1 = new Date(Y + 1, 5, 30), y2 = new Date(Y + 1, 0, 15);
   s.goals = [
     { id: uid(), name: 'Reserva de emergência', target: 15000, saved: 8200, date: ymd(y1) },
@@ -78,20 +68,30 @@ function sampleState() {
   return s;
 }
 let S;
+const fill = s => { if (!s.cats.length) s.cats = freshState().cats; return s; };
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } };
+let migratedNow = false;
+// Ordem: formato novo (v2) → formato antigo (v1, migrado com cópia guardada) → dados de exemplo.
 function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); if (d && Array.isArray(d.tx)) return normalize(d); }
-  } catch (e) {}
+  const t = today();
+  const raw = lsGet(KEY);
+  if (raw) {
+    try { const d = JSON.parse(raw); if (d && Array.isArray(d.tx)) return fill(Core.migrate(d, t)); } catch (e) {}
+    if (!lsGet(KEY + '.ilegivel')) lsSet(KEY + '.ilegivel', raw);
+  }
+  const raw1 = lsGet(OLD_KEY);
+  if (raw1) {
+    try {
+      const d = JSON.parse(raw1);
+      if (d && Array.isArray(d.tx)) {
+        if (!lsGet(OLD_KEY + '.copia')) lsSet(OLD_KEY + '.copia', raw1);
+        migratedNow = true;
+        return fill(Core.migrate(d, t));
+      }
+    } catch (e) {}
+  }
   return sampleState();
-}
-function normalize(d) {
-  const f = freshState();
-  return { v:1, sample: !!d.sample,
-    tx: (d.tx || []).filter(t => t && t.date && isFinite(t.amount)),
-    goals: (d.goals || []).filter(g => g && g.name),
-    rec: (Array.isArray(d.rec) ? d.rec : []).filter(r => r && r.start && r.amount > 0).map(r => ({ ...r, done: Array.isArray(r.done) ? r.done : [] })),
-    cats: Array.isArray(d.cats) && d.cats.length ? d.cats : f.cats };
 }
 let storageOk = true;
 function save() {
@@ -99,6 +99,7 @@ function save() {
   catch (e) { if (storageOk) toast('Não foi possível salvar neste navegador'); storageOk = false; }
 }
 S = load();
+if (migratedNow) save();
 
 let cur = new Date(); cur.setDate(1);
 let filter = 'all', query = '';
@@ -109,23 +110,10 @@ const monthTx = d => { const k = ymKey(d); return S.tx.filter(t => t.date.slice(
 const sum = (arr, type) => arr.reduce((a, t) => a + (t.type === type ? t.amount : 0), 0);
 
 /* ---------- recurring ---------- */
-const recDate = (r, ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(Math.min(r.day, new Date(y, m, 0).getDate()))}`; };
-const recActive = (r, ym) => ym >= r.start && (!r.end || ym <= r.end);
-const recDesc = (r, ym) => { const base = r.desc || catById(r.cat).name; return r.n ? `${base} (${diffYm(r.start, ym) + 1}/${r.n})` : base; };
-function recTx(r, ym) {
-  r.done.push(ym);
-  const t = { id: uid(), at: Date.now(), type: r.type, amount: r.amount, desc: recDesc(r, ym), cat: r.cat, date: recDate(r, ym), rec: r.id };
-  S.tx.push(t); return t;
-}
-function genRecurring() {
-  const t = today(), now = t.slice(0, 7); let n = 0;
-  for (const r of S.rec) {
-    for (let ym = r.start, guard = 0; ym <= now && recActive(r, ym) && guard < 600; ym = addYm(ym, 1), guard++)
-      if (!r.done.includes(ym) && recDate(r, ym) <= t) { recTx(r, ym); n++; }
-  }
-  return n;
-}
-const pendingFor = ym => S.rec.filter(r => recActive(r, ym) && !r.done.includes(ym)).map(r => ({ r, ym, date: recDate(r, ym) })).sort((a, b) => a.date.localeCompare(b.date));
+const recDesc = (r, ym) => Core.recDesc(r, ym, catById(r.cat).name);
+const recTx = (r, ym) => Core.recTx(S, r, ym, { catName: catById(r.cat).name });
+const genRecurring = () => Core.genRecurring(S, today(), { catName: id => catById(id).name }).length;
+const pendingFor = ym => Core.pendingFor(S, ym);
 function recLabel(r) {
   const k = r.n ? Math.min(r.n, r.done.length) : 0;
   return `Todo dia ${r.day}` + (r.n ? ` · ${k} de ${r.n} parcelas` : ' · sem fim');
@@ -189,21 +177,25 @@ function render() {
 }
 
 function renderHome() {
-  const tx = monthTx(cur);
-  const inc = sum(tx, 'in'), out = sum(tx, 'out'), bal = inc - out;
-  const endK = ymKey(cur);
-  const all = S.tx.filter(t => t.date.slice(0,7) <= endK).reduce((a, t) => a + (t.type === 'in' ? t.amount : -t.amount), 0);
+  const tx = monthTx(cur), T = Core.monthTotals(S, ymKey(cur));
+  const inc = T.inc, out = T.out, bal = T.bal;
+  const all = Core.accountBalance(S, Core.endOfMonth(ymKey(cur)));
   $('hBal').textContent = money(bal);
   $('hIn').textContent = money(inc);
   $('hOut').textContent = money(out);
-  $('hAll').textContent = money(all);
+  $('hAll').textContent = all === null ? '—' : money(all);
+  $('hAll').title = all === null ? 'Antes da data do saldo inicial' : 'Saldo inicial + lançamentos pagos até o fim do mês';
   const isNow = ymKey(cur) === ymKey(new Date());
   $('hBalNote').textContent = !tx.length ? 'Nenhum lançamento neste mês ainda.'
     : bal >= 0 ? (isNow ? 'Você ainda tem ' + money(bal) + ' para usar este mês.' : 'Sobraram ' + money(bal) + ' neste mês.')
     : 'Você gastou ' + money(-bal) + ' a mais do que recebeu.';
   const pend = ymKey(cur) >= ymKey(new Date()) ? pendingFor(ymKey(cur)) : [];
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
-  $('hProj').textContent = pend.length ? `Com os recorrentes previstos (${pIn ? '+' + money(pIn) : ''}${pIn && pOut ? ' / ' : ''}${pOut ? '−' + money(pOut) : ''}), o mês deve fechar em ${money(bal + pIn - pOut)}.` : '';
+  const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
+  const lines = [];
+  if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
+  if (pend.length) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
+  $('hProj').textContent = lines.join(' ');
   const pct = inc ? Math.min(100, out / inc * 100) : (out ? 100 : 0);
   $('hSpentBar').style.width = pct + '%';
   $('hSpentTxt').textContent = inc ? `Gastou ${Math.round(out / inc * 100)}% do que recebeu` : (out ? 'Sem receitas lançadas neste mês' : '');
@@ -253,10 +245,12 @@ const byDateDesc = (a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at
 function txItem(t) {
   const c = catById(t.cat);
   const d = parseDate(t.date);
-  return `<li class="tx" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
+  const prev = t.status === 'previsto';
+  return `<li class="tx${prev ? ' plan' : ''}" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}</div></span>
-    <span class="a ${t.type}">${t.type === 'in' ? '+' : '−'} ${esc(money(t.amount))}</span>
+    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}${prev ? `<span class="rc">${t.type === 'in' ? 'a receber' : 'a pagar'}</span>` : ''}</div></span>
+    <span class="a ${prev ? '' : t.type}">${t.type === 'in' ? '+' : '−'} ${esc(money(t.amount))}</span>
+    ${prev ? `<button type="button" class="btn sm ghost" data-pay="${esc(t.id)}" aria-label="Marcar ${esc(t.desc || c.name)} como ${t.type === 'in' ? 'recebido' : 'pago'}">${t.type === 'in' ? 'Recebi' : 'Paguei'}</button>` : ''}
   </li>`;
 }
 
@@ -277,7 +271,8 @@ function renderTx() {
   if (q) tx = tx.filter(t => (t.desc + ' ' + catById(t.cat).name).toLowerCase().includes(q));
   tx.sort(byDateDesc);
   const inc = sum(tx, 'in'), out = sum(tx, 'out');
-  $('txSum').textContent = tx.length ? `${tx.length} lançamento${tx.length > 1 ? 's' : ''} · receitas ${money(inc)} · despesas ${money(out)}` : '';
+  const np = tx.filter(t => t.status === 'previsto').length;
+  $('txSum').textContent = tx.length ? `${tx.length} lançamento${tx.length > 1 ? 's' : ''} · receitas ${money(inc)} · despesas ${money(out)}` + (np ? ` · ${np} ainda não pago${np > 1 ? 's' : ''}` : '') : '';
   if (!tx.length) {
     $('txGroups').innerHTML = pend.length && !q ? '' : `<div class="empty">${q || filter !== 'all' ? 'Nada encontrado com esse filtro.' : 'Nenhum lançamento neste mês.'}<br><button type="button" class="btn sm em" data-new="out">Novo lançamento</button></div>`;
     return;
@@ -320,6 +315,12 @@ function renderGoals() {
 }
 
 function renderSettings() {
+  if (!$('opForm').contains(document.activeElement)) {
+    const o = S.opening || { amount: 0, date: '' };
+    $('opAmt').value = o.amount ? fmtInput(Math.abs(o.amount)) : '';
+    $('opNeg').checked = o.amount < 0;
+    $('opDate').value = o.date || '';
+  }
   const now = ymKey(new Date());
   const recs = S.rec.slice().sort((a, b) => (a.end && a.end < now) - (b.end && b.end < now) || a.day - b.day);
   $('recList').innerHTML = recs.length ? recs.map(r => {
@@ -400,7 +401,18 @@ function drawCatChips() {
   $('fCats').innerHTML = cats.map(c => `<button type="button" data-cat="${esc(c.id)}" class="${c.id === pickCat ? 'on' : ''}" aria-pressed="${c.id === pickCat}"><i class="dot" style="background:${col(c.color)}"></i>${esc(c.name)}</button>`).join('');
   drawBudHint();
 }
+let statusTouched = false;
+function statusLabels() {
+  const inc = txType() === 'in';
+  $('sPagoL').textContent = inc ? 'Recebido' : 'Pago';
+  $('sPrevL').textContent = inc ? 'A receber' : 'A pagar';
+}
+function setStatus(st) { $(st === 'previsto' ? 'sPrev' : 'sPago').checked = true; }
+['sPago', 'sPrev'].forEach(id => $(id).addEventListener('change', () => { statusTouched = true; }));
+$('fDate').addEventListener('input', () => { if (!statusTouched && $('fDate').value) setStatus(Core.defaultStatus($('fDate').value, today())); });
+['tIn', 'tOut'].forEach(id => $(id).addEventListener('change', statusLabels));
 function setRecMode(on) {
+  $('stW').hidden = on;
   $('fDateW').hidden = on; $('fDate').required = !on;
   $('fDayW').hidden = !on; $('fDay').required = on;
   $('fRep').closest('.chk').hidden = on;
@@ -417,6 +429,7 @@ function openRec(r) {
   $('fRecNote').textContent = 'As mudanças valem para os próximos meses. Lançamentos já feitos não mudam.';
   pickCat = r.cat;
   $('txDel').hidden = false; $('txDel').textContent = 'Parar de repetir'; $('txErr').textContent = '';
+  statusLabels();
   drawCatChips();
   $('txDlg').showModal();
 }
@@ -434,6 +447,9 @@ function openTx(t, type) {
   $('fDesc').value = t ? t.desc : '';
   const isNow = ymKey(cur) === ymKey(new Date());
   $('fDate').value = t ? t.date : (isNow ? today() : ymd(cur));
+  statusTouched = !!t;
+  setStatus(t ? t.status : Core.defaultStatus($('fDate').value, today()));
+  statusLabels();
   pickCat = t ? t.cat : null;
   $('txDel').hidden = !t; $('txErr').textContent = '';
   drawCatChips();
@@ -461,7 +477,7 @@ $('txForm').addEventListener('submit', e => {
   }
   if (!date) { $('txErr').textContent = 'Escolha a data.'; return; }
   const before = snapshot();
-  const data = { type: txType(), amount, desc: $('fDesc').value.trim(), cat: pickCat, date };
+  const data = { type: txType(), amount, desc: $('fDesc').value.trim(), cat: pickCat, date, status: $('sPrev').checked ? 'previsto' : 'pago' };
   let tx;
   if (editTx) tx = Object.assign(S.tx.find(t => t.id === editTx.id) || {}, data);
   else S.tx.push(tx = { id: uid(), at: Date.now(), ...data });
@@ -541,7 +557,7 @@ $('depForm').addEventListener('submit', e => {
   if ($('dTx').checked) {
     let cat = S.cats.find(c => c.type === (sub ? 'in' : 'out') && c.name.toLowerCase() === 'metas');
     if (!cat) { cat = { id: (sub ? 'in' : 'out') + '-metas', name: 'Metas', type: sub ? 'in' : 'out', color: 2 }; S.cats.push(cat); }
-    S.tx.push({ id: uid(), at: Date.now(), type: sub ? 'in' : 'out', amount: v, cat: cat.id, desc: (sub ? 'Resgate: ' : '') + g.name, date: today() });
+    S.tx.push({ id: uid(), at: Date.now(), type: sub ? 'in' : 'out', amount: v, cat: cat.id, desc: (sub ? 'Resgate: ' : '') + g.name, date: today(), status: 'pago' });
   }
   $('depDlg').close();
   commit(sub ? 'Valor retirado da meta' : (g.saved >= g.target ? 'Meta atingida!' : 'Dinheiro guardado'), before);
@@ -574,6 +590,17 @@ document.addEventListener('change', e => {
   if (c && name) { c.name = name; commit('Categoria renomeada'); } else e.target.value = c?.name || '';
 });
 
+$('opForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const raw = $('opAmt').value.trim(), v = raw ? parseMoney(raw) : 0, date = $('opDate').value;
+  if (!(v >= 0)) { toast('Valor inválido'); return; }
+  if (v && !date) { toast('Escolha a data do saldo inicial'); $('opDate').focus(); return; }
+  const before = snapshot();
+  S.opening = { amount: $('opNeg').checked ? -v : v, date };
+  document.activeElement?.blur();
+  commit('Saldo inicial salvo', before);
+});
+
 $('copyBk').onclick = async () => {
   const txt = JSON.stringify(S);
   try { await navigator.clipboard.writeText(txt); toast('Backup copiado. Cole em um arquivo ou nota.'); }
@@ -584,7 +611,7 @@ function importText(txt) {
     const d = JSON.parse(txt);
     if (!d || !Array.isArray(d.tx)) throw 0;
     const before = snapshot();
-    S = normalize(d); S.sample = false;
+    S = fill(Core.migrate(d, today())); S.sample = false;
     commit(`Backup importado: ${S.tx.length} lançamentos`, before);
     $('pasteBk').value = '';
   } catch (e) { toast('Esse texto não é um backup válido'); }
@@ -611,9 +638,14 @@ $('loadSample').onclick = async () => {
 
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
-  const el = e.target.closest('[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
+  const el = e.target.closest('[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
   if (!el) return;
   const d = el.dataset;
+  if (d.pay) {
+    const t = S.tx.find(x => x.id === d.pay); if (!t) return;
+    const before = snapshot(); t.status = 'pago';
+    commit(t.type === 'in' ? 'Marcado como recebido' : 'Marcado como pago', before); return;
+  }
   if (d.run) {
     const r = S.rec.find(x => x.id === d.run); if (!r || r.done.includes(d.ym)) return;
     const before = snapshot(); recTx(r, d.ym); commit('Lançado', before); return;
@@ -659,4 +691,5 @@ addEventListener('claude:export', e => e.detail.setRows('#txGroups', S.tx.slice(
 
 if (S.sample) save();
 render(); route();
+if (migratedNow) toast('Seus dados foram atualizados para o novo formato. Uma cópia do formato antigo foi guardada.');
 }

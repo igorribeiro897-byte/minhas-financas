@@ -49,7 +49,7 @@
         <div class="hero-split">
           <div><p class="lbl">Receitas</p><p class="mid" id="hIn">R$ 0,00</p></div>
           <div><p class="lbl">Despesas</p><p class="mid" id="hOut">R$ 0,00</p></div>
-          <div><p class="lbl">Saldo acumulado</p><p class="mid" id="hAll">R$ 0,00</p></div>
+          <div><p class="lbl">Saldo em conta</p><p class="mid" id="hAll">R$ 0,00</p></div>
         </div>
         <div class="spent">
           <div class="spent-bar"><i id="hSpentBar"></i></div>
@@ -114,6 +114,16 @@
     <section class="view" id="v-ajustes" hidden>
       <div class="grid">
         <article class="card">
+          <h2>Saldo inicial</h2>
+          <p class="hint">Quanto havia na sua conta no começo do dia escolhido. O saldo em conta parte desse valor e soma só os lançamentos pagos a partir dessa data.</p>
+          <form id="opForm" class="opform">
+            <label class="fld amt"><span>Valor</span><div><b>R$</b><input id="opAmt" inputmode="decimal" placeholder="0,00" aria-label="Valor do saldo inicial"></div></label>
+            <label class="chk"><input type="checkbox" id="opNeg"><span>Saldo negativo (cheque especial)</span></label>
+            <label class="fld"><span>Data</span><input type="date" id="opDate"></label>
+            <button class="btn">Salvar saldo inicial</button>
+          </form>
+        </article>
+        <article class="card">
           <h2>Aparência</h2>
           <div class="seg" role="radiogroup" aria-label="Tema">
             <label><input type="radio" name="tema" id="mAuto" value="auto"><span>Automático</span></label>
@@ -173,6 +183,12 @@
     <label class="fld"><span>Descrição</span><input id="fDesc" placeholder="Ex.: Mercado da semana" maxlength="80"></label>
     <div class="fld"><span>Categoria</span><div id="fCats" class="chips"></div><p class="hint" id="fBud"></p></div>
     <label class="fld" id="fDateW"><span>Data</span><input type="date" id="fDate" required></label>
+    <div class="fld" id="stW"><span>Situação</span>
+      <div class="seg big2" role="radiogroup" aria-label="Situação">
+        <label><input type="radio" name="status" id="sPago" value="pago" checked><span id="sPagoL">Pago</span></label>
+        <label><input type="radio" name="status" id="sPrev" value="previsto"><span id="sPrevL">A pagar</span></label>
+      </div>
+    </div>
     <label class="fld" id="fDayW" hidden><span>Dia do mês</span><input type="number" id="fDay" min="1" max="31" inputmode="numeric"></label>
     <div id="repBox" class="rep">
       <label class="chk"><input type="checkbox" id="fRep"><span>Repetir todo mês</span></label>
@@ -230,6 +246,7 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 <div id="tip" class="tip" hidden></div>
 
+<script src="core.js"></script>
 <script src="app.js"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>

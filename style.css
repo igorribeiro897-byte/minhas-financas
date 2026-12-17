@@ -249,3 +249,6 @@ dialog::backdrop{background:#04140d99}
 .tx.plan .btn{grid-column:3;justify-self:end;min-height:40px;padding:0 14px;font-size:15px}
 .tx.plan .a{color:var(--mute)}
 .tx .rc{display:inline-block;font-size:12px;font-weight:700;background:var(--panel);border-radius:6px;padding:0 6px;margin-left:4px}
+
+/* saldo inicial */
+.opform{display:grid;gap:12px}

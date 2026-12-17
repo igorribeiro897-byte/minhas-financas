@@ -1,0 +1,8 @@
+{
+  "name": "minhas-financas",
+  "private": true,
+  "description": "App de finanças pessoais em HTML, CSS e JS puro",
+  "scripts": {
+    "test": "node --test"
+  }
+}

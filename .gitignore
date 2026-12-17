@@ -1,0 +1,5 @@
+node_modules/
+# Nunca versionar backups ou exportações com dados pessoais
+*backup*.json
+financas*.json
+*.csv
