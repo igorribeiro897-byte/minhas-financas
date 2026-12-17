@@ -155,7 +155,8 @@ const recEnd = (start, n) => n ? addYm(start, n - 1) : '';
 function recTx(S, r, ym, opts) {
   opts = opts || {};
   r.done.push(ym);
-  const t = { id: (opts.id || uid)(), at: Date.now(), type: r.type, amount: r.amount, desc: recDesc(r, ym, opts.catName), cat: r.cat, date: recDate(r, ym), rec: r.id, status: 'pago' };
+  // id e "at" fixos: dois aparelhos que lançam o mesmo mês geram o mesmo item (a sincronização não duplica).
+  const t = { id: opts.id ? opts.id() : 'r-' + r.id + '-' + ym, at: 0, type: r.type, amount: r.amount, desc: recDesc(r, ym, opts.catName), cat: r.cat, date: recDate(r, ym), rec: r.id, status: 'pago' };
   if (r.card) { t.card = r.card; t.n = 1; }
   S.tx.push(t);
   return t;
@@ -206,7 +207,7 @@ function syncShifts(S, opts) {
   for (const g of Object.values(groups)) {
     if (!g.total || S.tx.some(t => t.shift === g.key)) continue;
     const h = S.hospitals.find(x => x.id === g.hosp);
-    S.tx.push({ id: (opts.id || uid)(), at: Date.now(), type: 'in', cat: opts.cat || 'in-plantoes', amount: g.total,
+    S.tx.push({ id: opts.id ? opts.id() : 's-' + g.key, at: 0, type: 'in', cat: opts.cat || 'in-plantoes', amount: g.total,
       date: shiftPayDate(h, g.ym), desc: `Plantões ${h.name} (${ymLabel(g.ym)})`, status: 'previsto', shift: g.key });
     changed++;
   }

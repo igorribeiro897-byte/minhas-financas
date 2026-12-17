@@ -1,8 +1,9 @@
 // Service worker: guarda o app para funcionar offline.
 // Arquivos do app: busca na rede primeiro (para receber atualizações) e usa a cópia guardada sem internet.
 // Fontes: usa a cópia guardada primeiro.
-const CACHE = 'minhas-financas-v5';
-const SHELL = ['./', './index.html', './style.css', './core.js', './app.js', './manifest.webmanifest',
+// Supabase (outro domínio): nunca passa pelo cache.
+const CACHE = 'minhas-financas-v6';
+const SHELL = ['./', './index.html', './style.css', './core.js', './sync.js', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'];
 
 self.addEventListener('install', e => {

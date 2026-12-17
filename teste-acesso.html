@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Teste de acesso · Minhas finanças</title>
+<link rel="icon" href="icons/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<style>
+  .wrap{max-width:640px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom));display:grid;gap:14px}
+  .res{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  .res li{display:grid;grid-template-columns:28px 1fr;gap:4px 8px;align-items:start;font-size:15px}
+  .res li small{grid-column:2;color:var(--mute);font-size:13px;word-break:break-word}
+  .res .ok{color:var(--pos);font-weight:700} .res .no{color:var(--red);font-weight:700}
+  .big{font-size:18px;font-weight:700}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <article class="card">
+    <h2>Teste de acesso com uma segunda conta</h2>
+    <p class="hint">Esta página confere, no seu projeto real do Supabase, que <b>outra conta não consegue ler, alterar nem apagar os seus dados</b>, e que sem login nada é acessível.</p>
+    <p class="hint"><b>Use um e-mail diferente do seu</b> (ex.: seunome+teste@gmail.com). Faça o teste <b>depois</b> que o seu aparelho já tiver sincronizado pela primeira vez, para que a sua linha exista na nuvem. Nada do que você digitar aqui é guardado.</p>
+  </article>
+  <article class="card">
+    <form id="f" style="display:grid;gap:14px">
+      <label class="fld"><span>E-mail da conta de TESTE</span><input type="email" id="em" autocomplete="off" required></label>
+      <label class="fld"><span>Senha da conta de teste</span><input type="password" id="pw" autocomplete="new-password" minlength="12" required></label>
+      <p class="err" id="err"></p>
+      <p class="hint" id="msg" hidden></p>
+      <div class="row">
+        <button type="button" class="btn ghost" id="up">1. Criar conta de teste</button>
+        <button class="btn" id="go">2. Rodar o teste</button>
+      </div>
+    </form>
+  </article>
+  <article class="card" id="out" hidden>
+    <p class="big" id="sum"></p>
+    <ul class="res" id="res"></ul>
+  </article>
+</main>
+<script src="sync.js"></script>
+<script>
+{
+  const SUPA = { url: 'https://nzqnetnhsjkhbljqylqx.supabase.co', key: 'sb_publishable_WsQTAQhaEutzPY27Ob2wug_1OJ8yRUl' };
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PAGE = location.origin + location.pathname;
+  const link = Sync.parseAuthHash(location.hash);
+  if (link) {
+    history.replaceState(null, '', location.pathname); // o token do link não é usado
+    if (link.error || link.error_code) $('err').textContent = 'O link de confirmação expirou ou já foi usado.';
+    else { $('msg').textContent = 'E-mail da conta de teste confirmado. Digite o e-mail e a senha dela e toque em “Rodar o teste”.'; $('msg').hidden = false; }
+  }
+  const fresh = () => Sync.createClient({ url: SUPA.url, key: SUPA.key }); // sessão só em memória
+  const net = x => x.code === 'offline' ? 'Sem internet.' : x.message;
+
+  $('up').onclick = async () => {
+    const em = $('em').value.trim(), pw = $('pw').value;
+    $('err').textContent = ''; $('msg').hidden = true;
+    if (!em || pw.length < 12) { $('err').textContent = 'Preencha o e-mail de teste e uma senha com 12 caracteres ou mais.'; return; }
+    try {
+      await fresh().signUp(em, pw, PAGE);
+      $('msg').textContent = `Enviamos um link de confirmação para ${em}. Abra o link (ele volta para esta página) e depois toque em “Rodar o teste”.`;
+      $('msg').hidden = false;
+    } catch (x) { $('err').textContent = net(x); }
+  };
+
+  $('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('err').textContent = ''; $('msg').hidden = true; $('go').disabled = true;
+    const results = [];
+    const add = (ok, title, detail) => { results.push({ ok, title, detail }); draw(); };
+    const draw = () => {
+      $('out').hidden = false;
+      const bad = results.filter(r => !r.ok).length;
+      $('sum').textContent = bad ? `${bad} ${bad > 1 ? 'verificações falharam' : 'verificação falhou'}. Não desligue os cadastros e me mande esta tela.` : `${results.length} de ${results.length} verificações passaram.`;
+      $('sum').style.color = bad ? 'var(--red)' : 'var(--pos)';
+      $('res').innerHTML = results.map(r => `<li><span class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'}</span><span>${esc(r.title)}</span><small>${esc(r.detail)}</small></li>`).join('');
+    };
+    const anon = fresh();
+    try {
+      // 1. sem login
+      try { const d = await anon._call('/rest/v1/financas?select=user_id'); add(Array.isArray(d) && d.length === 0, 'Sem login: ler a tabela', Array.isArray(d) ? `Voltaram ${d.length} linhas.` : 'Resposta inesperada.'); }
+      catch (x) { if (x.code === 'offline') throw x; add(true, 'Sem login: ler a tabela', `Negado pelo banco (${x.status}: ${x.message}).`); }
+      try { await anon._call('/rest/v1/financas', { method: 'POST', body: { enc: { teste: true } } }); add(false, 'Sem login: gravar na tabela', 'A gravação foi aceita!'); }
+      catch (x) { if (x.code === 'offline') throw x; add(true, 'Sem login: gravar na tabela', `Negado pelo banco (${x.status}: ${x.message}).`); }
+
+      // 2. conta de teste
+      const c = fresh();
+      try { await c.signIn($('em').value.trim(), $('pw').value); }
+      catch (x) { $('err').textContent = 'Não foi possível entrar com a conta de teste: ' + net(x); return; }
+      const me = c.session().user.id, rep = { Prefer: 'return=representation' };
+      const rows = await c._authed('/rest/v1/financas?select=user_id');
+      const others = rows.filter(r => r.user_id !== me);
+      add(others.length === 0, 'Conta de teste: ler dados de outras contas', `Linhas de outras contas visíveis: ${others.length}.`);
+      const upd = await c._authed('/rest/v1/financas?user_id=neq.' + me, { method: 'PATCH', headers: rep, body: { device: 'teste' } });
+      add(upd.length === 0, 'Conta de teste: alterar dados de outras contas', `Linhas alteradas: ${upd.length}.`);
+      const del = await c._authed('/rest/v1/financas?user_id=neq.' + me, { method: 'DELETE', headers: rep });
+      add(del.length === 0, 'Conta de teste: apagar dados de outras contas', `Linhas apagadas: ${del.length}.`);
+      const fake = crypto.randomUUID();
+      try { await c._authed('/rest/v1/financas', { method: 'POST', headers: rep, body: { user_id: fake, enc: { teste: true } } }); add(false, 'Conta de teste: gravar em nome de outra conta', 'A gravação foi aceita!'); }
+      catch (x) { add(x.ecode === '42501', 'Conta de teste: gravar em nome de outra conta', `Negado pelo banco (${x.ecode}: ${x.message}).`); }
+
+      // 3. controle: a conta de teste consegue usar a PRÓPRIA linha (prova que as regras não bloqueiam tudo)
+      let own = rows.some(r => r.user_id === me);
+      if (!own) { await c._authed('/rest/v1/financas', { method: 'POST', headers: rep, body: { enc: { teste: true }, device: 'teste' } }); }
+      const mine = await c._authed('/rest/v1/financas?select=user_id');
+      add(mine.length === 1 && mine[0].user_id === me, 'Controle: a conta de teste usa a própria linha', `Linhas visíveis para ela agora: ${mine.length} (só a dela).`);
+      await c._authed('/rest/v1/financas?user_id=eq.' + me, { method: 'DELETE' });
+      const after = await c._authed('/rest/v1/financas?select=user_id');
+      add(after.length === 0, 'Limpeza: a linha de teste foi apagada', `Linhas restantes da conta de teste: ${after.length}.`);
+      await c.signOut();
+    } catch (x) { $('err').textContent = 'O teste parou: ' + net(x); }
+    finally { $('go').disabled = false; $('pw').value = ''; }
+  });
+}
+</script>
+</body>
+</html>

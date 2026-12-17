@@ -15,12 +15,13 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Metas de economia com quanto falta e quanto guardar por mês
 - Modo escuro, visual pensado para celular e tablet
 - Dados salvos no navegador (localStorage), com backup e importação em Ajustes
+- Sincronização opcional entre aparelhos (Supabase), com login por e-mail e senha e criptografia de ponta a ponta
 
 ## Como usar
 
 Publique a pasta em qualquer hospedagem estática com HTTPS (por exemplo, GitHub Pages) e abra no navegador. No celular, use “Adicionar à tela inicial”. Abrindo o `index.html` direto do disco o app funciona, mas sem o modo offline.
 
-Os dados ficam apenas no navegador de cada aparelho. Use **Ajustes → Copiar backup** para guardar uma cópia.
+Sem a sincronização, os dados ficam apenas no navegador de cada aparelho. Use **Ajustes → Baixar backup** para guardar uma cópia.
 
 ## Dados e privacidade
 
@@ -28,9 +29,21 @@ Os dados ficam só no navegador (`localStorage`, chave `financas.dados`). Ao atu
 
 Este repositório é público: nunca coloque dados reais (backups, exportações) nele. O `.gitignore` já bloqueia arquivos de backup e CSV.
 
+## Sincronização entre aparelhos
+
+Opcional, em **Ajustes → Sincronização entre aparelhos** (`sync.js`, sem bibliotecas externas).
+
+- **Login** com e-mail e senha no Supabase Auth.
+- **Criptografia no aparelho:** os dados são cifrados com AES-256-GCM antes de sair do aparelho. A chave vem de uma frase-senha (PBKDF2-SHA256, 600 mil iterações) que nunca é enviada nem salva; no aparelho fica só a chave derivada, não exportável, no IndexedDB. Se a frase-senha for esquecida, os dados da nuvem não podem ser recuperados.
+- **Banco:** uma linha por usuário na tabela `financas`, com RLS (cada conta só lê e grava a própria linha), permissões só para `authenticated` e uma versão que precisa avançar de 1 em 1 (um aparelho desatualizado não sobrescreve a nuvem).
+- **Proteções:** baixa um backup .json antes da primeira sincronização; um aparelho vazio nunca sobrescreve a nuvem; mudanças em itens diferentes são juntadas, e o mesmo item mudado em dois aparelhos faz o app perguntar qual versão fica.
+- `teste-acesso.html` confere, com uma segunda conta, que outra conta não lê, não altera e não apaga os dados de ninguém.
+
+A URL do projeto e a chave *publishable* no código são públicas por natureza. Chaves secretas (`service_role`/`secret`) e a senha do banco nunca devem entrar no repositório.
+
 ## Testes
 
-A lógica de cálculo fica em `core.js` e tem testes automáticos com dados fictícios:
+A lógica de cálculo (`core.js`) e a de sincronização e criptografia (`sync.js`) têm testes automáticos com dados fictícios:
 
 ```bash
 npm test

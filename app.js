@@ -104,10 +104,11 @@ function load() {
   }
   return sampleState();
 }
-let storageOk = true;
+let storageOk = true, afterSave = null;
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); storageOk = true; }
   catch (e) { if (storageOk) toast('Não foi possível salvar neste navegador'); storageOk = false; }
+  if (afterSave) afterSave();
 }
 S = load();
 if (migratedNow) save();
@@ -190,7 +191,7 @@ function render() {
   if (S.hospitals.length && !S.cats.some(c => c.id === PLANT_CAT)) { S.cats.push({ id: PLANT_CAT, name: 'Plantões', type: 'in', color: 2 }); ch++; }
   ch += Core.syncShifts(S, { cat: PLANT_CAT });
   if (ch) save();
-  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderBackupInfo(); renderGoals(); renderSettings();
+  renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderBackupInfo(); renderGoals(); renderSettings(); renderSync();
 }
 
 function renderHome() {
@@ -1070,6 +1071,413 @@ $('loadSample').onclick = async () => {
   S = sampleState(); commit('Exemplo carregado', before);
 };
 
+/* ---------- sincronização entre aparelhos (Supabase) ---------- */
+// A URL do projeto e a chave "publishable" são públicas por natureza: sozinhas não dão acesso a nada.
+// Quem protege os dados é o login + as regras de acesso (RLS) do banco + a criptografia feita aqui no aparelho.
+const SUPA = { url: 'https://nzqnetnhsjkhbljqylqx.supabase.co', key: 'sb_publishable_WsQTAQhaEutzPY27Ob2wug_1OJ8yRUl' };
+const SESS_KEY = 'financas.sessao', META_KEY = 'financas.sync';
+const APP_URL = location.origin + location.pathname.replace(/[^/]*$/, '');
+const sessStore = {
+  get: () => { try { return JSON.parse(lsGet(SESS_KEY) || 'null'); } catch (e) { return null; } },
+  set: v => { if (v) lsSet(SESS_KEY, JSON.stringify(v)); else try { localStorage.removeItem(SESS_KEY); } catch (e) {} }
+};
+const client = Sync.createClient({ url: SUPA.url, key: SUPA.key, store: sessStore });
+const readMeta = () => { try { return JSON.parse(lsGet(META_KEY) || 'null'); } catch (e) { return null; } };
+const clearMeta = () => { try { localStorage.removeItem(META_KEY); } catch (e) {} };
+
+// Chave de criptografia guardada no IndexedDB como CryptoKey NÃO exportável:
+// nem o próprio app consegue ler os bytes dela. A frase-senha em si nunca é guardada.
+const keyStore = (() => {
+  let p;
+  const db = () => p || (p = new Promise((res, rej) => {
+    const r = indexedDB.open('minhas-financas', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('chaves');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const run = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => {
+    const t = d.transaction('chaves', mode), q = fn(t.objectStore('chaves'));
+    t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error);
+  }); };
+  return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)), del: k => run('readwrite', s => s.delete(k)) };
+})();
+
+let ck = null;              // { uid, key, kdf } enquanto desbloqueado
+let lastPassword = null;    // só em memória, para conferir que a frase-senha é diferente da senha
+let syncSt = { s: 'off', msg: '' }, syncAt = 0, paused = false, remoteDevice = '';
+const sess = () => client.session();
+const devName = () => {
+  const u = navigator.userAgent;
+  if (/iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1)) return 'iPad';
+  if (/iPhone/.test(u)) return 'iPhone';
+  if (/Android/.test(u)) return /Mobile/.test(u) ? 'Celular Android' : 'Tablet Android';
+  if (/Windows/.test(u)) return 'Computador Windows';
+  if (/Mac/.test(u)) return 'Mac';
+  return 'Navegador';
+};
+const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+function countsTxt(st) {
+  const c = Sync.counts(st), parts = [plural(c.tx, 'lançamento', 'lançamentos')];
+  if (c.goals) parts.push(plural(c.goals, 'meta', 'metas'));
+  if (c.cards) parts.push(plural(c.cards, 'cartão', 'cartões'));
+  if (c.shifts) parts.push(plural(c.shifts, 'plantão', 'plantões'));
+  return parts.join(', ');
+}
+
+function setSt(s, msg) { syncSt = { s, msg: msg || '' }; renderSync(); }
+function renderSync() {
+  const se = sess(), m = readMeta();
+  const pending = !!(se && m && m.uid === se.user.id && Sync.canon(S) !== m.base);
+  let txt, btns = [], nag = '', nagBtn = '', nagAct = null;
+  if (!se) {
+    txt = syncSt.msg || 'Desligada. Seus dados ficam só neste aparelho.';
+    btns = [['Entrar ou criar conta', 'btn', () => openAuth('in')]];
+    if (syncSt.s === 'expired') { nag = 'Sua sessão da sincronização expirou.'; nagBtn = 'Entrar de novo'; nagAct = () => openAuth('in'); }
+  } else {
+    const who = `Conta: ${se.user.email}. `;
+    if (!ck) {
+      txt = who + (syncSt.msg || 'Digite sua frase-senha para sincronizar este aparelho.');
+      btns = [['Digitar frase-senha', 'btn', unlock], ['Sair', 'btn ghost', logout]];
+      nag = 'A sincronização está esperando sua frase-senha.'; nagBtn = 'Digitar frase-senha'; nagAct = unlock;
+    } else {
+      const S0 = {
+        running: 'Sincronizando…',
+        ok: syncAt ? `Sincronizado às ${hhmm(syncAt)}.` + (pending ? ' Há mudanças esperando para enviar.' : '') : 'Pronto para sincronizar.',
+        offline: 'Sem internet. As mudanças deste aparelho serão enviadas quando a conexão voltar.',
+        error: 'Não foi possível sincronizar: ' + syncSt.msg,
+        paused: syncSt.msg, conflict: syncSt.msg, blocked: syncSt.msg, off: 'Pronto para sincronizar.'
+      };
+      txt = who + (S0[syncSt.s] || '');
+      btns = [['Sincronizar agora', 'btn', () => syncNow(true)], ['Sair', 'btn ghost', logout]];
+      if (syncSt.s === 'conflict') { nag = 'Há mudanças diferentes no mesmo item em dois aparelhos.'; nagBtn = 'Escolher o que fica'; }
+      else if (syncSt.s === 'blocked') { nag = 'Este aparelho está sem dados e não vai apagar a nuvem.'; nagBtn = 'Ver opções'; }
+      else if (syncSt.s === 'paused') { nag = 'A primeira sincronização deste aparelho não foi concluída.'; nagBtn = 'Continuar'; }
+      if (nag) nagAct = () => syncNow(true);
+    }
+  }
+  $('syncState').textContent = txt;
+  const box = $('syncBtns'); box.innerHTML = '';
+  btns.forEach(([label, cls, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.className = cls; b.textContent = label; b.onclick = fn; box.appendChild(b); });
+  $('syncNag').hidden = !nag; $('syncNagT').textContent = nag; $('syncNagB').textContent = nagBtn; $('syncNagB').onclick = nagAct;
+}
+
+/* diálogos */
+function choice(title, html, buttons) {
+  return new Promise(res => {
+    const d = $('choiceDlg'), box = $('chBtns');
+    $('chTitle').textContent = title; $('chBody').innerHTML = html; box.innerHTML = '';
+    let val = null;
+    buttons.forEach(b => {
+      if (b.hidden) return;
+      const el = document.createElement('button'); el.type = 'button'; el.className = 'btn ' + (b.cls || ''); el.textContent = b.label;
+      // b.run roda dentro do toque (o navegador só permite baixar arquivo assim)
+      el.onclick = () => { val = b.v; if (b.run) b.run(); d.close(); };
+      box.appendChild(el);
+    });
+    d.onclose = () => res(val);
+    d.showModal();
+  });
+}
+function openPhrase(mode, text, check) {
+  return new Promise(res => {
+    const d = $('phraseDlg'), create = mode === 'create', go = $('phGo'), label = create ? 'Criar e continuar' : 'Desbloquear';
+    $('phTitle').textContent = create ? 'Criar frase-senha' : 'Digite sua frase-senha';
+    $('phText').textContent = text;
+    $('phBW').hidden = !create; $('phOkW').hidden = !create;
+    $('phA').value = ''; $('phB').value = ''; $('phOk').checked = false; $('phShow').checked = false;
+    $('phA').type = $('phB').type = 'password';
+    $('phErr').textContent = ''; go.disabled = false; go.textContent = label;
+    let ok = false;
+    const fail = m => { $('phErr').textContent = m; };
+    $('phraseForm').onsubmit = async e => {
+      e.preventDefault();
+      const a = $('phA').value;
+      if (create) {
+        const p = Sync.phraseProblem(a, lastPassword); if (p) return fail(p);
+        if (a !== $('phB').value) return fail('As duas frases não são iguais.');
+        if (!$('phOk').checked) return fail('Marque a caixa confirmando que entendeu que não há como recuperar a frase-senha.');
+      } else if (!a) return fail('Digite a frase-senha.');
+      go.disabled = true; go.textContent = 'Verificando…'; fail('');
+      let m;
+      try { m = await check(a); } catch (x) { m = x.code === 'offline' ? 'Sem internet. Conecte-se e tente de novo.' : x.message; }
+      go.disabled = false; go.textContent = label;
+      if (m) return fail(m);
+      ok = true; d.close();
+    };
+    d.onclose = () => { $('phA').value = ''; $('phB').value = ''; res(ok); };
+    d.showModal(); $('phA').focus();
+  });
+}
+$('phShow').addEventListener('change', e => { $('phA').type = $('phB').type = e.target.checked ? 'text' : 'password'; });
+
+function authMode(m) {
+  const up = m === 'up';
+  $(up ? 'aUp' : 'aIn').checked = true;
+  $('authTitle').textContent = up ? 'Criar conta' : 'Entrar';
+  $('aGo').textContent = up ? 'Criar conta' : 'Entrar';
+  $('aHint').hidden = !up; $('aForgot').hidden = up;
+  $('aPass').autocomplete = up ? 'new-password' : 'current-password';
+}
+function openAuth(m) {
+  authMode(m); $('authErr').textContent = ''; $('authOk').hidden = true; $('aPass').value = '';
+  $('authDlg').showModal();
+}
+$('aIn').addEventListener('change', () => authMode('in'));
+$('aUp').addEventListener('change', () => authMode('up'));
+const netMsg = x => x.code === 'offline' ? 'Sem internet. Conecte-se e tente de novo.' : x.message;
+function authOk(m) { $('authErr').textContent = ''; $('authOk').textContent = m; $('authOk').hidden = false; }
+$('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const email = $('aEmail').value.trim(), pw = $('aPass').value, up = $('aUp').checked, go = $('aGo');
+  $('authErr').textContent = ''; $('authOk').hidden = true;
+  go.disabled = true;
+  try {
+    if (up) {
+      await client.signUp(email, pw, APP_URL);
+      if (!sess()) {
+        authMode('in'); $('aPass').value = '';
+        authOk(`Enviamos um link de confirmação para ${email}. Abra o link, volte aqui e toque em Entrar. Se não chegar em alguns minutos, olhe o spam.`);
+        return;
+      }
+    } else await client.signIn(email, pw);
+    lastPassword = pw; $('aPass').value = '';
+    $('authDlg').close();
+    setSt('off'); afterLogin();
+  } catch (x) { $('authErr').textContent = netMsg(x); }
+  finally { go.disabled = false; }
+});
+$('aForgot').onclick = async () => {
+  const email = $('aEmail').value.trim();
+  if (!email) { $('authErr').textContent = 'Digite seu e-mail acima.'; return; }
+  try { await client.recover(email, APP_URL); authOk('Se existir uma conta com esse e-mail, enviamos um link para criar uma nova senha de login. A frase-senha não muda.'); }
+  catch (x) { $('authErr').textContent = netMsg(x); }
+};
+
+/* login, frase-senha e saída */
+async function afterLogin() {
+  const se = sess(); if (!se) return;
+  let saved = null;
+  try { saved = await keyStore.get(se.user.id); } catch (e) {}
+  if (saved && saved.key) { ck = { uid: se.user.id, key: saved.key, kdf: saved.kdf }; renderSync(); syncNow(true); }
+  else unlock();
+}
+async function unlock() {
+  const se = sess(); if (!se) return;
+  const uid = se.user.id;
+  let row;
+  try { row = await client.getRow(); }
+  catch (x) { if (x.code === 'auth') setSt('expired', x.message); else { setSt(ck ? 'error' : 'off', netMsg(x)); toast(netMsg(x)); } return; }
+  let done;
+  if (row) {
+    done = await openPhrase('unlock', 'Digite a mesma frase-senha que você criou no primeiro aparelho. Ela abre os dados criptografados da nuvem.', async phrase => {
+      const key = await Sync.deriveKey(phrase, row.enc.kdf);
+      try { await Sync.open(key, row.enc, uid); }
+      catch (x) { return x.code === 'bad-phrase' ? 'Frase-senha incorreta.' : x.message; }
+      ck = { uid, key, kdf: row.enc.kdf }; return '';
+    });
+  } else {
+    done = await openPhrase('create', 'Crie a frase-senha que vai criptografar seus dados antes de irem para a nuvem. Você vai digitá-la uma vez em cada aparelho novo. Ela precisa ser diferente da senha de login.', async phrase => {
+      const kdf = Sync.newKdf(); ck = { uid, key: await Sync.deriveKey(phrase, kdf), kdf }; return '';
+    });
+  }
+  if (!done || !ck) { renderSync(); return; }
+  lastPassword = null;
+  try { await keyStore.set(uid, { key: ck.key, kdf: ck.kdf }); } catch (e) { /* sem IndexedDB: pede a frase de novo na próxima vez */ }
+  paused = false; syncNow(true);
+}
+async function logout() {
+  const se = sess(), m = readMeta();
+  const pending = !!(se && ck && m && m.uid === se.user.id && Sync.canon(S) !== m.base);
+  const v = await choice('Sair da conta?',
+    '<p>Neste aparelho, a sincronização para até você entrar de novo.</p>' +
+    (pending ? '<p><b>Há mudanças deste aparelho que ainda não foram para a nuvem.</b> Sincronize antes, ou saia mantendo os dados aqui.</p>'
+             : '<p>Se apagar os dados deste aparelho, eles continuam na nuvem e voltam quando você entrar de novo com a frase-senha.</p>'),
+    [{ v: null, label: 'Cancelar', cls: 'ghost' },
+     { v: 'wipe', label: 'Sair e apagar deste aparelho', cls: 'red ghost', hidden: pending || !m },
+     { v: 'keep', label: 'Sair e manter os dados' }]);
+  if (!v) return;
+  const uid = se && se.user.id;
+  await client.signOut();
+  ck = null; paused = false; clearMeta();
+  if (uid) { try { await keyStore.del(uid); } catch (e) {} }
+  if (v === 'wipe') {
+    try { Object.keys(localStorage).filter(k => k.startsWith('financas.') && k !== TKEY).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+    S = freshState(); save();
+  }
+  setSt('off'); render();
+  toast(v === 'wipe' ? 'Você saiu. Os dados deste aparelho foram apagados.' : 'Você saiu da conta. Os dados continuam neste aparelho.');
+}
+
+/* conflitos */
+const KIND = { tx: 'Lançamento', goals: 'Meta', rec: 'Recorrente', cats: 'Categoria', cards: 'Cartão', hospitals: 'Hospital', shifts: 'Plantão',
+  invPaid: 'Fatura do cartão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
+const FIELD = { amount: 'valor', date: 'data', desc: 'descrição', status: 'situação', cat: 'categoria', card: 'cartão', n: 'parcelas', type: 'tipo',
+  name: 'nome', budget: 'limite', color: 'cor', target: 'meta', saved: 'guardado', day: 'dia', done: 'meses lançados', end: 'fim', start: 'início',
+  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual' };
+function descItem(key, v) {
+  if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';
+  const nm = x => x.desc || catById(x.cat).name;
+  switch (key) {
+    case 'tx': return `${nm(v)} · ${v.type === 'in' ? '+' : '−'}${money(v.amount)} · ${dmy(v.date)} · ${v.status === 'previsto' ? (v.type === 'in' ? 'a receber' : 'a pagar') : (v.type === 'in' ? 'recebido' : 'pago')}${v.card ? ' · no cartão' : ''}`;
+    case 'goals': return `${v.name} · meta ${money(v.target)} · guardado ${money(v.saved)}`;
+    case 'rec': return `${nm(v)} · ${money(v.amount)} · todo dia ${v.day}`;
+    case 'cats': return v.name + (v.budget ? ` · limite ${money(v.budget)}` : '');
+    case 'cards': return `${v.name} · fecha dia ${v.close} · vence dia ${v.due}`;
+    case 'hospitals': return `${v.name} · ${money(v.value)} por plantão`;
+    case 'shifts': return `${(hospById(v.hosp) || {}).name || 'Hospital'} · ${dmy(v.date)} · ${money(v.value)}`;
+    case 'invPaid': return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? `Paga em ${dmy(v)}` : 'Paga';
+    case 'opening': return money(v.amount) + (v.date ? ` em ${dmy(v.date)}` : '');
+    case 'cardCap': case 'minBalance': return typeof v === 'number' ? money(v) : 'Sem valor';
+    default: return JSON.stringify(v).slice(0, 80);
+  }
+}
+function diffFields(a, b) {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return '';
+  const ks = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => k !== 'at' && Sync.canon(a[k]) !== Sync.canon(b[k]));
+  return ks.length ? ' (diferença em: ' + ks.map(k => FIELD[k] || k).join(', ') + ')' : '';
+}
+function conflictTitle(c) {
+  if (c.key === 'invPaid') { const [card, ym] = String(c.id).split('|'); return `${KIND.invPaid} ${(cardById(card) || {}).name || ''} · vence em ${ym ? Core.ymLabel(ym) : ''}`; }
+  return KIND[c.key] || c.key;
+}
+function resolveDlg(conflicts) {
+  return new Promise(res => {
+    const d = $('conflictDlg'), other = remoteDevice ? `Outro aparelho (${remoteDevice})` : 'Outro aparelho';
+    $('cfText').textContent = conflicts.length === 1 ? 'Um item foi mudado de jeitos diferentes neste aparelho e em outro. Escolha qual versão fica. O resto das mudanças já foi juntado sem perder nada.'
+      : `${conflicts.length} itens foram mudados de jeitos diferentes neste aparelho e em outro. Escolha qual versão fica em cada um. O resto das mudanças já foi juntado sem perder nada.`;
+    $('cfList').innerHTML = conflicts.map((c, i) => {
+      let l = descItem(c.key, c.local), r = descItem(c.key, c.remote);
+      if (l === r) { l += diffFields(c.local, c.remote); r += diffFields(c.remote, c.local); }
+      return `<li><div class="k">${esc(conflictTitle(c))}</div>
+        <label><input type="radio" name="cf${i}" value="local"><span>Este aparelho<small>${esc(l)}</small></span></label>
+        <label><input type="radio" name="cf${i}" value="remote"><span>${esc(other)}<small>${esc(r)}</small></span></label></li>`;
+    }).join('');
+    let out = null;
+    $('conflictForm').onsubmit = e => {
+      e.preventDefault();
+      const ch = conflicts.map((c, i) => (d.querySelector(`input[name="cf${i}"]:checked`) || {}).value);
+      if (ch.some(x => !x)) { toast('Escolha uma versão em cada item'); return; }
+      out = ch; d.close();
+    };
+    d.onclose = () => res(out);
+    d.showModal();
+  });
+}
+
+/* motor */
+const syncUi = {
+  beforeFirst: ({ local, remote }) => choice('Primeira sincronização deste aparelho',
+    `<p>Antes de sincronizar, o app vai baixar um <b>backup .json</b> com os dados deste aparelho (${esc(countsTxt(local))}). Guarde o arquivo em um lugar seguro.</p>` +
+    (remote ? `<p>A nuvem já tem dados de outro aparelho (${esc(countsTxt(remote))}).</p>` : '<p>A nuvem ainda está vazia: os dados deste aparelho vão subir criptografados.</p>'),
+    [{ v: false, label: 'Agora não', cls: 'ghost' },
+     { v: true, label: 'Baixar backup e continuar', run: () => { lsSet('financas.copia.antesSync', JSON.stringify(S)); downloadBackup(); } }]).then(v => !!v),
+  chooseFirst: ({ local, remote }) => choice('Este aparelho e a nuvem têm dados diferentes',
+    `<ul><li><b>Este aparelho:</b> ${esc(countsTxt(local))}</li><li><b>Nuvem:</b> ${esc(countsTxt(remote))}</li></ul>` +
+    '<p><b>Juntar</b> mantém tudo dos dois lados (itens iguais não se repetem). <b>Usar os da nuvem</b> troca os dados deste aparelho pelos da nuvem; os daqui ficam no backup que você acabou de baixar.</p>',
+    [{ v: null, label: 'Cancelar', cls: 'ghost' }, { v: 'cloud', label: 'Usar os da nuvem', cls: 'ghost' }, { v: 'merge', label: 'Juntar os dois' }]),
+  emptyLocal: ({ remote }) => choice('Este aparelho está sem dados',
+    `<p>A nuvem tem ${esc(countsTxt(remote))}. Para proteger seus dados, um aparelho vazio <b>nunca</b> apaga o que está na nuvem.</p>` +
+    '<p>Você pode trazer os dados da nuvem para cá, ou deixar como está (este aparelho fica sem sincronizar).</p>',
+    [{ v: null, label: 'Deixar como está', cls: 'ghost' }, { v: 'cloud', label: 'Trazer os dados da nuvem' }]),
+  resolve: conflicts => resolveDlg(conflicts)
+};
+function makeEngine() {
+  const uid = ck.uid, key = ck.key, kdf = ck.kdf;
+  return Sync.createEngine({
+    api: { getRow: async () => { const r = await client.getRow(); remoteDevice = r && r.device || ''; return r; },
+           insertRow: (e, d) => client.insertRow(e, d), updateRow: (rev, e, d) => client.updateRow(rev, e, d) },
+    device: devName(),
+    seal: s => Sync.seal(key, kdf, s, uid),
+    open: e => Sync.open(key, e, uid),
+    getLocal: () => S,
+    setLocal: st => { S = st; $('toast').classList.remove('show'); /* o "Desfazer" antigo não vale mais */ save(); render(); },
+    getMeta: () => { const m = readMeta(); return m && m.uid === uid ? { rev: m.rev, base: m.base } : null; },
+    setMeta: m => { if (!lsSet(META_KEY, JSON.stringify({ uid, rev: m.rev, base: m.base }))) toast('Pouco espaço neste navegador para a sincronização'); },
+    normalize: st => fill(Core.migrate(st, today())),
+    fresh: freshState,
+    ui: syncUi
+  });
+}
+const DONE_MSG = { uploaded: 'Dados enviados para a nuvem, criptografados', pulled: 'Dados atualizados com os da nuvem', merged: 'Mudanças deste e de outro aparelho foram juntadas' };
+let running = null, again = false, soonT;
+function syncNow(manual) {
+  if (!sess() || !ck) { renderSync(); return Promise.resolve(); }
+  if (manual) paused = false;
+  if (paused) return Promise.resolve();
+  if (running) { again = true; return running; }
+  setSt('running');
+  running = (async () => {
+    try {
+      const r = await makeEngine().run();
+      if (r.status === 'cancelled') { paused = true; setSt('paused', 'Primeira sincronização deste aparelho não concluída.'); }
+      else if (r.status === 'conflict') { paused = true; setSt('conflict', 'Há mudanças diferentes no mesmo item esperando sua escolha. Nada foi apagado.'); }
+      else if (r.status === 'blocked') { paused = true; setSt('blocked', 'Este aparelho está sem dados e não vai apagar a nuvem.'); }
+      else {
+        syncAt = Date.now(); setSt('ok');
+        if (DONE_MSG[r.status]) toast(DONE_MSG[r.status]); else if (manual) toast('Tudo sincronizado');
+        if (r.later) again = true;
+      }
+    } catch (x) {
+      if (x.code === 'offline') setSt('offline');
+      else if (x.code === 'auth') { ck = null; setSt('expired', x.message); }
+      else if (x.code === 'bad-phrase') {
+        const uid = ck && ck.uid; ck = null;
+        if (uid) { try { await keyStore.del(uid); } catch (e) {} }
+        setSt('off', 'A frase-senha guardada neste aparelho não abre os dados da nuvem. Digite a frase-senha de novo.');
+      }
+      else setSt('error', x.message || 'erro desconhecido');
+    } finally {
+      running = null;
+      if (again) { again = false; syncNow(); }
+    }
+  })();
+  return running;
+}
+function syncSoon() { clearTimeout(soonT); soonT = setTimeout(() => syncNow(), 2500); }
+
+/* links que chegam por e-mail (#access_token=…) */
+const authLink = Sync.parseAuthHash(location.hash);
+if (authLink) history.replaceState(null, '', location.pathname + location.search);
+function handleAuthLink() {
+  if (!authLink) return;
+  if (authLink.error || authLink.error_code) {
+    toast(authLink.error_code === 'otp_expired' ? 'Esse link expirou ou já foi usado. Peça outro.' : 'Não foi possível usar o link do e-mail.');
+    return;
+  }
+  if (authLink.type !== 'recovery') { // confirmação de cadastro: não entra sozinho, a pessoa entra com e-mail e senha
+    location.hash = 'ajustes';
+    toast('E-mail confirmado! Agora toque em “Entrar ou criar conta” e entre com e-mail e senha.');
+    return;
+  }
+  const claims = Sync.jwtSub(authLink.access_token) || {}, cur0 = sess();
+  if (cur0 && cur0.user.id !== claims.sub) { toast('Esse link é de outra conta. Saia desta conta antes de usá-lo.'); return; }
+  client.useSession({ ...authLink, user: { id: claims.sub, email: claims.email } });
+  let changed = false;
+  $('pwA').value = ''; $('pwErr').textContent = '';
+  $('pwForm').onsubmit = async e => {
+    e.preventDefault();
+    try { await client.updatePassword($('pwA').value); changed = true; lastPassword = $('pwA').value; $('pwDlg').close(); toast('Senha de login alterada'); }
+    catch (x) { $('pwErr').textContent = netMsg(x); }
+  };
+  $('pwDlg').onclose = () => { $('pwA').value = ''; if (changed) afterLogin(); else client.signOut().then(() => setSt('off')); };
+  $('pwDlg').showModal();
+}
+
+function startSync() {
+  afterSave = syncSoon;
+  handleAuthLink();
+  const se = sess();
+  if (se && !(authLink && authLink.type === 'recovery')) {
+    keyStore.get(se.user.id).then(k => { if (k && k.key) { ck = { uid: se.user.id, key: k.key, kdf: k.kdf }; syncNow(); } else renderSync(); })
+      .catch(() => renderSync());
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+  addEventListener('online', () => syncNow());
+  addEventListener('focus', () => syncNow());
+  setInterval(() => { if (!document.hidden) syncNow(); }, 120000);
+  renderSync();
+}
+
 /* ---------- global clicks ---------- */
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-recv],[data-newshift],[data-shift],[data-newhosp],[data-hosp],[data-invpay],[data-newcard],[data-card],[data-pay],[data-run],[data-rec],[data-tx],[data-new],[data-goal],[data-goal-new],[data-dep],[data-close],[data-color],[data-delcat],[data-f],[data-m]');
@@ -1139,4 +1547,5 @@ addEventListener('claude:export', e => e.detail.setRows('#txGroups', S.tx.slice(
 if (S.sample) save();
 render(); route();
 if (migratedNow) toast('Seus dados foram atualizados para o novo formato. Uma cópia do formato antigo foi guardada.');
+startSync();
 }

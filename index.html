@@ -52,6 +52,11 @@
       <button type="button" class="link" id="bkLater">Lembrar amanhã</button>
     </div>
 
+    <div id="syncNag" class="sample" hidden>
+      <span id="syncNagT"></span>
+      <button type="button" class="link" id="syncNagB"></button>
+    </div>
+
     <!-- INÍCIO -->
     <section class="view" id="v-inicio">
       <div class="hero">
@@ -177,6 +182,12 @@
     <!-- AJUSTES -->
     <section class="view" id="v-ajustes" hidden>
       <div class="grid">
+        <article class="card" id="syncCard">
+          <h2>Sincronização entre aparelhos</h2>
+          <p class="hint" id="syncState"></p>
+          <div class="row" id="syncBtns"></div>
+          <p class="hint">Seus dados são criptografados <b>neste aparelho</b> com uma frase-senha sua antes de irem para a nuvem. Nem o Supabase consegue lê-los. A frase-senha nunca é enviada nem salva por lá. <b>Se você esquecê-la, não há como recuperar os dados da nuvem</b>; seus backups .json continuam valendo.</p>
+        </article>
         <article class="card">
           <h2>Saldo inicial</h2>
           <p class="hint">Quanto havia na sua conta no começo do dia escolhido. O saldo em conta parte desse valor e soma só os lançamentos pagos a partir dessa data.</p>
@@ -383,6 +394,74 @@
   </form>
 </dialog>
 
+<!-- Entrar / criar conta -->
+<dialog id="authDlg" class="sheet">
+  <form id="authForm" method="dialog">
+    <div class="sheet-h"><h2 id="authTitle">Entrar</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <div class="seg big2" role="radiogroup" aria-label="Ação">
+      <label><input type="radio" name="amode" id="aIn" value="in" checked><span>Entrar</span></label>
+      <label><input type="radio" name="amode" id="aUp" value="up"><span>Criar conta</span></label>
+    </div>
+    <label class="fld"><span>E-mail</span><input type="email" id="aEmail" autocomplete="username" required></label>
+    <label class="fld"><span>Senha de login</span><input type="password" id="aPass" autocomplete="current-password" minlength="12" required></label>
+    <p class="hint" id="aHint" hidden>Mínimo de 12 caracteres, com maiúsculas, minúsculas, números e símbolos. Ela é diferente da frase-senha que você vai criar depois.</p>
+    <p class="err" id="authErr"></p>
+    <p class="hint" id="authOk" hidden></p>
+    <div class="sheet-f">
+      <button type="button" class="btn ghost" id="aForgot">Esqueci a senha</button>
+      <button class="btn" id="aGo">Entrar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Frase-senha -->
+<dialog id="phraseDlg" class="sheet">
+  <form id="phraseForm" method="dialog">
+    <div class="sheet-h"><h2 id="phTitle">Frase-senha</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="sample" id="phWarn"><span><b>Atenção:</b> se você esquecer a frase-senha, <b>não há como recuperar</b> os dados guardados na nuvem. Nem você, nem o Supabase, nem ninguém. Anote em um lugar seguro, separado da senha de login.</span></p>
+    <p class="hint" id="phText"></p>
+    <label class="fld"><span>Frase-senha</span><input type="password" id="phA" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+    <label class="fld" id="phBW"><span>Repita a frase-senha</span><input type="password" id="phB" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="chk"><input type="checkbox" id="phShow"><span>Mostrar o que estou digitando</span></label>
+    <label class="chk" id="phOkW"><input type="checkbox" id="phOk"><span>Entendi: se eu esquecer a frase-senha, não há como recuperar.</span></label>
+    <p class="err" id="phErr"></p>
+    <div class="sheet-f"><button class="btn" id="phGo">Continuar</button></div>
+  </form>
+</dialog>
+
+<!-- Nova senha (link de recuperação) -->
+<dialog id="pwDlg" class="sheet">
+  <form id="pwForm" method="dialog">
+    <div class="sheet-h"><h2>Nova senha de login</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="hint">Isto troca só a senha de login. A frase-senha da criptografia continua a mesma.</p>
+    <label class="fld"><span>Nova senha</span><input type="password" id="pwA" autocomplete="new-password" minlength="12" required></label>
+    <p class="err" id="pwErr"></p>
+    <div class="sheet-f"><button class="btn">Salvar nova senha</button></div>
+  </form>
+</dialog>
+
+<!-- Escolha (sincronização) -->
+<dialog id="choiceDlg" class="sheet small">
+  <form method="dialog">
+    <h2 id="chTitle"></h2>
+    <div id="chBody" class="hint"></div>
+    <div class="sheet-f" id="chBtns"></div>
+  </form>
+</dialog>
+
+<!-- Conflitos -->
+<dialog id="conflictDlg" class="sheet">
+  <form id="conflictForm" method="dialog">
+    <div class="sheet-h"><h2>Mudanças diferentes no mesmo item</h2><button type="button" class="icon" data-close aria-label="Fechar">×</button></div>
+    <p class="hint" id="cfText"></p>
+    <ul id="cfList" class="cflist"></ul>
+    <div class="sheet-f">
+      <button type="button" class="btn ghost" data-close>Decidir depois</button>
+      <button class="btn">Aplicar escolhas</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Confirmação -->
 <dialog id="askDlg" class="sheet small">
   <form method="dialog">
@@ -396,6 +475,7 @@
 <div id="tip" class="tip" hidden></div>
 
 <script src="core.js"></script>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
