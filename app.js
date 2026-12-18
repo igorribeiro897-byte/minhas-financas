@@ -209,10 +209,12 @@ let fitT; addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeo
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitHero());
 function renderHome() {
   const tx = monthTx(cur), T = Core.monthTotals(S, ymKey(cur));
-  // Mês futuro: mostra a previsão completa (recorrentes que ainda vão entrar e faturas que vencem no mês).
+  // Mês atual e futuros: o número grande é a sobra prevista (com recorrentes que ainda vão entrar e faturas que vencem no mês).
+  // No mês atual, o saldo do que já foi lançado fica na linha pequena e as categorias seguem os lançamentos do mês.
   const ymC = ymKey(cur), future = ymC > ymKey(new Date()), MF = Core.monthForecast(S, today(), ymC);
-  const { inc, out, bal } = future ? MF : T;
-  $('hBalLbl').textContent = future ? 'Sobra prevista do mês' : 'Saldo do mês';
+  const { inc, out, bal } = MF || T;
+  const catOut = future ? MF.out : T.out;
+  $('hBalLbl').textContent = MF ? 'Sobra prevista do mês' : 'Saldo do mês';
   $('hAllLbl').textContent = future ? 'Em conta hoje' : 'Saldo em conta';
   $('catTtl').textContent = future ? 'Para onde vai o dinheiro' : 'Para onde foi o dinheiro';
   const all = Core.accountBalance(S, Core.endOfMonth(ymKey(cur)));
@@ -226,7 +228,7 @@ function renderHome() {
   const note = $('hBalNote'); note.innerHTML = '';
   const line = (txt, strong) => { const el = document.createElement('span'); el.className = 'ln'; el.textContent = txt;
     if (strong) { const b = document.createElement('b'); b.textContent = strong; el.append(b); } note.append(el); };
-  if (MF && !future) line('Sobra prevista do mês, com faturas e recorrentes: ', money(MF.bal));
+  if (MF && !future) line('Saldo do que já foi lançado, sem faturas: ', money(T.bal));
   if (F) {
     line('Saldo previsto no fim do mês: ', money(F.end));
     if (F.low) line((F.span ? `Menor saldo nos próximos ${F.span} dias: ` : 'Menor saldo do mês: '), `${money(F.low.bal)} em ${dm(F.low.date)}` + (F.below ? ' (abaixo do seu mínimo)' : ''));
@@ -236,11 +238,12 @@ function renderHome() {
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
   const lines = [];
-  if (future) { if (MF.out) lines.push(`Despesas: ${money(MF.cash)} em contas + ${money(MF.invoices)} em faturas de cartão.`); }
-  else if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
+  if (MF && MF.out) lines.push(`Despesas: ${money(MF.cash)} em contas + ${money(MF.invoices)} em faturas de cartão.`);
+  if (!future && T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
   const invDue = future ? [] : Core.invoicesFor(Core.withPlanned(S, today(), ymC), ymC, today()).filter(f => !f.paid && f.total > 0);
-  if (invDue.length) lines.push(`Faturas de cartão a pagar neste mês: ${money(invDue.reduce((a, f) => a + f.total, 0))}.`);
-  if (pend.length && !F && !future) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
+  const invOpen = Core.round2(invDue.reduce((a, f) => a + f.total, 0));
+  if (invOpen && !(MF && invOpen === MF.invoices)) lines.push(`Faturas de cartão a pagar neste mês: ${money(invOpen)}.`);
+  if (pend.length && !MF) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
   $('hProj').textContent = lines.join(' ');
   // Só o que já foi pago e recebido (previstos ficam de fora).
   const PD = Core.monthPaid(S, ymKey(cur));
@@ -261,17 +264,17 @@ function renderHome() {
     rows = rows.slice(0, 6).concat({ c: { name: 'Demais categorias', color: 8 }, v: rest });
   }
   const max = rows[0]?.v || 1;
-  $('catHint').textContent = rows.length ? `${money(out)} em despesas${future ? ' previstas' : ''}, por categoria` : '';
+  $('catHint').textContent = rows.length ? `${money(catOut)} em despesas ${future ? 'previstas' : 'lançadas no mês, com as compras no cartão'}, por categoria` : '';
   $('catChart').innerHTML = rows.length ? rows.map(r => `
-    <div class="cat" data-tip="${esc(r.c.name)}: ${esc(money(r.v))} (${(r.v / out * 100).toFixed(1).replace('.', ',')}% das despesas)">
+    <div class="cat" data-tip="${esc(r.c.name)}: ${esc(money(r.v))} (${(r.v / catOut * 100).toFixed(1).replace('.', ',')}% das despesas)">
       <span class="n"><i class="dot" style="background:${col(r.c.color)}"></i>${esc(r.c.name)}</span>
-      <span class="v">${esc(money(r.v))}<small>${Math.round(r.v / out * 100)}%</small></span>
+      <span class="v">${esc(money(r.v))}<small>${Math.round(r.v / catOut * 100)}%</small></span>
       <span class="b"><i style="width:${(r.v / max * 100).toFixed(1)}%;background:${col(r.c.color)}"></i></span>
     </div>`).join('') : `<div class="empty">Sem despesas neste mês.<br><button type="button" class="btn sm em" data-new="out">Lançar despesa</button></div>`;
 
   // last 6 months
   const ms = [];
-  for (let i = 5; i >= 0; i--) { const d = new Date(cur.getFullYear(), cur.getMonth() - i, 1); const t = monthTx(d), f = ymKey(d) > ymKey(new Date()) && Core.monthForecast(S, today(), ymKey(d)); ms.push(f ? { d, i: f.inc, o: f.out } : { d, i: sum(t, 'in'), o: sum(t, 'out') }); }
+  for (let i = 5; i >= 0; i--) { const d = new Date(cur.getFullYear(), cur.getMonth() - i, 1); const t = monthTx(d), f = Core.monthForecast(S, today(), ymKey(d)); ms.push(f ? { d, i: f.inc, o: f.out } : { d, i: sum(t, 'in'), o: sum(t, 'out') }); }
   const mx = Math.max(1, ...ms.map(m => Math.max(m.i, m.o)));
   $('monthsChart').innerHTML = ms.map((m, k) => `
     <div class="mcol${k === 5 ? ' on' : ''}" data-m="${ymKey(m.d)}" data-tip="${esc(cap(MESES[m.d.getMonth()]))} ${m.d.getFullYear()}&#10;Receitas: ${esc(money(m.i))}&#10;Despesas: ${esc(money(m.o))}&#10;Saldo: ${esc(money(m.i - m.o))}">
