@@ -339,6 +339,36 @@ function syncShifts(S, opts) {
 }
 
 /* ---------- projeção ---------- */
+// Cópia de S com os recorrentes ainda não lançados (do mês de hoje até `ymEnd`) como lançamentos virtuais.
+// Não altera S: os virtuais servem só para os cálculos de previsão.
+function withPlanned(S, today, ymEnd) {
+  const ym0 = today.slice(0, 7), virt = [];
+  for (const r of S.rec || []) {
+    for (let ym = r.start > ym0 ? r.start : ym0, g = 0; ym <= ymEnd && g < 600; ym = addYm(ym, 1), g++) {
+      if (!recActive(r, ym) || r.done.includes(ym)) continue;
+      const t = { id: 'v-' + r.id + '-' + ym, type: r.type, amount: r.amount, desc: recDesc(r, ym), cat: r.cat, date: recDate(r, ym), rec: r.id, status: 'previsto', virtual: true };
+      if (r.card) { t.card = r.card; t.n = 1; t.status = 'pago'; }
+      virt.push(t);
+    }
+  }
+  return { ...S, tx: S.tx.concat(virt) };
+}
+// Previsão do mês pelo dinheiro que entra e sai da conta (mês atual e futuros; meses passados: null).
+// Conta lançamentos, recorrentes que ainda vão entrar e as faturas que vencem no mês.
+// Compras no cartão entram só pela fatura, para não contar em dobro.
+function monthForecast(S, today, ym) {
+  if (ym < today.slice(0, 7)) return null;
+  const V = withPlanned(S, today, ym), cats = {};
+  let inc = 0, cash = 0;
+  for (const t of V.tx) {
+    if (t.date.slice(0, 7) !== ym || cardOf(V, t)) continue;
+    if (t.type === 'in') inc += t.amount;
+    else { cash += t.amount; cats[t.cat] = round2((cats[t.cat] || 0) + t.amount); }
+  }
+  const invoices = round2(invoiceTotals(V).reduce((a, x) => a + (x.dueYm === ym ? x.total : 0), 0));
+  inc = round2(inc); cash = round2(cash);
+  return { inc, cash, invoices, out: round2(cash + invoices), bal: round2(inc - cash - invoices), cats };
+}
 // Saldo previsto dia a dia, de hoje até o fim do 12º mês (contando o atual).
 // Parte do saldo em conta de hoje e soma, cada um na sua data:
 //  - lançamentos previstos fora do cartão (atrasados contam hoje) e pagos com data futura;
@@ -349,17 +379,7 @@ function projection(S, today, opts) {
   const months = opts.months || 12, ym0 = today.slice(0, 7), ymEnd = addYm(ym0, months - 1), end = endOfMonth(ymEnd);
   const from = S.opening && S.opening.date || '';
   const start = from && from > today ? from : today;
-  // recorrentes ainda não lançados viram lançamentos virtuais
-  const virt = [];
-  for (const r of S.rec || []) {
-    for (let ym = r.start > ym0 ? r.start : ym0, g = 0; ym <= ymEnd && g < 600; ym = addYm(ym, 1), g++) {
-      if (!recActive(r, ym) || r.done.includes(ym)) continue;
-      const t = { id: 'v-' + r.id + '-' + ym, type: r.type, amount: r.amount, date: recDate(r, ym), status: 'previsto', virtual: true };
-      if (r.card) { t.card = r.card; t.n = 1; t.status = 'pago'; }
-      virt.push(t);
-    }
-  }
-  const V = { ...S, tx: S.tx.concat(virt) };
+  const V = withPlanned(S, today, ymEnd);
   const ev = {};
   const add = (date, v) => { if (date > end || (from && date < from)) return; const d = date < start ? start : date; ev[d] = (ev[d] || 0) + v; };
   for (const t of V.tx) {
@@ -432,7 +452,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

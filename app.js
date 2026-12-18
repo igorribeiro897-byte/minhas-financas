@@ -209,7 +209,12 @@ let fitT; addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeo
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitHero());
 function renderHome() {
   const tx = monthTx(cur), T = Core.monthTotals(S, ymKey(cur));
-  const inc = T.inc, out = T.out, bal = T.bal;
+  // Mês futuro: mostra a previsão completa (recorrentes que ainda vão entrar e faturas que vencem no mês).
+  const ymC = ymKey(cur), future = ymC > ymKey(new Date()), MF = Core.monthForecast(S, today(), ymC);
+  const { inc, out, bal } = future ? MF : T;
+  $('hBalLbl').textContent = future ? 'Sobra prevista do mês' : 'Saldo do mês';
+  $('hAllLbl').textContent = future ? 'Em conta hoje' : 'Saldo em conta';
+  $('catTtl').textContent = future ? 'Para onde vai o dinheiro' : 'Para onde foi o dinheiro';
   const all = Core.accountBalance(S, Core.endOfMonth(ymKey(cur)));
   $('hBal').textContent = money(bal);
   $('hIn').textContent = money(inc);
@@ -221,6 +226,7 @@ function renderHome() {
   const note = $('hBalNote'); note.innerHTML = '';
   const line = (txt, strong) => { const el = document.createElement('span'); el.className = 'ln'; el.textContent = txt;
     if (strong) { const b = document.createElement('b'); b.textContent = strong; el.append(b); } note.append(el); };
+  if (MF && !future) line('Sobra prevista do mês, com faturas e recorrentes: ', money(MF.bal));
   if (F) {
     line('Saldo previsto no fim do mês: ', money(F.end));
     if (F.low) line((F.span ? `Menor saldo nos próximos ${F.span} dias: ` : 'Menor saldo do mês: '), `${money(F.low.bal)} em ${dm(F.low.date)}` + (F.below ? ' (abaixo do seu mínimo)' : ''));
@@ -229,8 +235,9 @@ function renderHome() {
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
   const lines = [];
-  if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
-  const invDue = Core.invoicesFor(S, ymKey(cur), today()).filter(f => !f.paid && f.total > 0);
+  if (future) { if (MF.out) lines.push(`Despesas: ${money(MF.cash)} em contas + ${money(MF.invoices)} em faturas de cartão.`); }
+  else if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
+  const invDue = future ? [] : Core.invoicesFor(Core.withPlanned(S, today(), ymC), ymC, today()).filter(f => !f.paid && f.total > 0);
   if (invDue.length) lines.push(`Faturas de cartão a pagar neste mês: ${money(invDue.reduce((a, f) => a + f.total, 0))}.`);
   if (pend.length && !F) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
   $('hProj').textContent = lines.join(' ');
@@ -243,14 +250,17 @@ function renderHome() {
 
   // categories (ranked horizontal bars)
   const by = {};
-  tx.filter(t => t.type === 'out').forEach(t => by[t.cat] = (by[t.cat] || 0) + t.amount);
-  let rows = Object.entries(by).map(([id, v]) => ({ c: catById(id), v })).sort((a, b) => b.v - a.v);
+  if (future) Object.assign(by, MF.cats);
+  else tx.filter(t => t.type === 'out').forEach(t => by[t.cat] = (by[t.cat] || 0) + t.amount);
+  let rows = Object.entries(by).map(([id, v]) => ({ c: catById(id), v }));
+  if (future && MF.invoices > 0) rows.push({ c: { name: 'Faturas de cartão', color: 8 }, v: MF.invoices });
+  rows.sort((a, b) => b.v - a.v);
   if (rows.length > 7) {
     const rest = rows.slice(6).reduce((a, r) => a + r.v, 0);
     rows = rows.slice(0, 6).concat({ c: { name: 'Demais categorias', color: 8 }, v: rest });
   }
   const max = rows[0]?.v || 1;
-  $('catHint').textContent = rows.length ? `${money(out)} em despesas, por categoria` : '';
+  $('catHint').textContent = rows.length ? `${money(out)} em despesas${future ? ' previstas' : ''}, por categoria` : '';
   $('catChart').innerHTML = rows.length ? rows.map(r => `
     <div class="cat" data-tip="${esc(r.c.name)}: ${esc(money(r.v))} (${(r.v / out * 100).toFixed(1).replace('.', ',')}% das despesas)">
       <span class="n"><i class="dot" style="background:${col(r.c.color)}"></i>${esc(r.c.name)}</span>
@@ -260,7 +270,7 @@ function renderHome() {
 
   // last 6 months
   const ms = [];
-  for (let i = 5; i >= 0; i--) { const d = new Date(cur.getFullYear(), cur.getMonth() - i, 1); const t = monthTx(d); ms.push({ d, i: sum(t, 'in'), o: sum(t, 'out') }); }
+  for (let i = 5; i >= 0; i--) { const d = new Date(cur.getFullYear(), cur.getMonth() - i, 1); const t = monthTx(d), f = ymKey(d) > ymKey(new Date()) && Core.monthForecast(S, today(), ymKey(d)); ms.push(f ? { d, i: f.inc, o: f.out } : { d, i: sum(t, 'in'), o: sum(t, 'out') }); }
   const mx = Math.max(1, ...ms.map(m => Math.max(m.i, m.o)));
   $('monthsChart').innerHTML = ms.map((m, k) => `
     <div class="mcol${k === 5 ? ' on' : ''}" data-m="${ymKey(m.d)}" data-tip="${esc(cap(MESES[m.d.getMonth()]))} ${m.d.getFullYear()}&#10;Receitas: ${esc(money(m.i))}&#10;Despesas: ${esc(money(m.o))}&#10;Saldo: ${esc(money(m.i - m.o))}">
@@ -297,9 +307,9 @@ function txItem(t) {
 
 function invoiceRow(i) {
   const t = i.tx, c = catById(t.cat);
-  return `<li class="tx" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
+  return `<li class="tx${t.virtual ? ' plan' : ''}" ${t.virtual ? `data-rec="${esc(t.rec)}"` : `data-tx="${esc(t.id)}"`} tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · compra em ${dm(t.date)}</div></span>
+    <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · ${t.virtual ? 'recorrente, prevista para' : 'compra em'} ${dm(t.date)}</div></span>
     <span class="a">− ${esc(money(i.amount))}</span></li>`;
 }
 function priorInfo(c) {
@@ -308,7 +318,7 @@ function priorInfo(c) {
   return ` · parcelas antigas: ${money(fut.reduce((a, k) => a + c.prior[k], 0))} até ${ymShort(fut.at(-1))}`;
 }
 function renderInvoices() {
-  const ym = ymKey(cur), invs = Core.invoicesFor(S, ym, today());
+  const ym = ymKey(cur), invs = Core.invoicesFor(Core.withPlanned(S, today(), ym), ym, today()); // inclui os recorrentes no cartão que ainda vão entrar
   const mes = MESES[cur.getMonth()];
   // home
   $('homeInv').innerHTML = !S.cards.length

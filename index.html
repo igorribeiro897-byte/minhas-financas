@@ -61,7 +61,7 @@
     <section class="view" id="v-inicio">
       <div class="hero">
         <div class="hero-main">
-          <p class="lbl">Saldo do mês</p>
+          <p class="lbl" id="hBalLbl">Saldo do mês</p>
           <p class="big" id="hBal">R$ 0,00</p>
           <p class="sub" id="hBalNote"></p>
           <p class="sub proj" id="hProj"></p>
@@ -69,7 +69,7 @@
         <div class="hero-split">
           <div><p class="lbl">Receitas</p><p class="mid" id="hIn">R$ 0,00</p></div>
           <div><p class="lbl">Despesas</p><p class="mid" id="hOut">R$ 0,00</p></div>
-          <div><p class="lbl">Saldo em conta</p><p class="mid" id="hAll">R$ 0,00</p></div>
+          <div><p class="lbl" id="hAllLbl">Saldo em conta</p><p class="mid" id="hAll">R$ 0,00</p></div>
         </div>
         <div class="spent">
           <div class="spent-bar"><i id="hSpentBar"></i></div>
@@ -79,7 +79,7 @@
 
       <div class="grid">
         <article class="card">
-          <h2>Para onde foi o dinheiro</h2>
+          <h2 id="catTtl">Para onde foi o dinheiro</h2>
           <p class="hint" id="catHint"></p>
           <div id="catChart" class="cats"></div>
         </article>
