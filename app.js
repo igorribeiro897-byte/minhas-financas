@@ -230,7 +230,8 @@ function renderHome() {
   if (F) {
     line('Saldo previsto no fim do mês: ', money(F.end));
     if (F.low) line((F.span ? `Menor saldo nos próximos ${F.span} dias: ` : 'Menor saldo do mês: '), `${money(F.low.bal)} em ${dm(F.low.date)}` + (F.below ? ' (abaixo do seu mínimo)' : ''));
-  } else line(!tx.length ? 'Nenhum lançamento neste mês.' : bal >= 0 ? 'Sobraram ' + money(bal) + ' neste mês.' : 'Você gastou ' + money(-bal) + ' a mais do que recebeu.');
+  } else if (future) line('A projeção do saldo em conta cobre só os próximos 12 meses.');
+  else line(!tx.length ? 'Nenhum lançamento neste mês.' : bal >= 0 ? 'Sobraram ' + money(bal) + ' neste mês.' : 'Você gastou ' + money(-bal) + ' a mais do que recebeu.');
   const pend = ymKey(cur) >= ymKey(new Date()) ? pendingFor(ymKey(cur)) : [];
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
@@ -239,7 +240,7 @@ function renderHome() {
   else if (T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
   const invDue = future ? [] : Core.invoicesFor(Core.withPlanned(S, today(), ymC), ymC, today()).filter(f => !f.paid && f.total > 0);
   if (invDue.length) lines.push(`Faturas de cartão a pagar neste mês: ${money(invDue.reduce((a, f) => a + f.total, 0))}.`);
-  if (pend.length && !F) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
+  if (pend.length && !F && !future) lines.push(`Com os recorrentes que ainda vão entrar (${sig(pIn, pOut)}), o mês deve fechar em ${money(bal + pIn - pOut)}.`);
   $('hProj').textContent = lines.join(' ');
   // Só o que já foi pago e recebido (previstos ficam de fora).
   const PD = Core.monthPaid(S, ymKey(cur));
