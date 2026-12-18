@@ -238,7 +238,7 @@ function renderHome() {
   const pIn = pend.reduce((a, p) => a + (p.r.type === 'in' ? p.r.amount : 0), 0), pOut = pend.reduce((a, p) => a + (p.r.type === 'out' ? p.r.amount : 0), 0);
   const sig = (a, b) => [a ? '+' + money(a) : '', b ? '−' + money(b) : ''].filter(Boolean).join(' / ');
   const lines = [];
-  if (MF && MF.out) lines.push(`Despesas: ${money(MF.cash)} em contas + ${money(MF.invoices)} em faturas de cartão.`);
+  if (MF && MF.out) lines.push(`Despesas: ${money(MF.cash)} em contas + ${money(MF.invoices)} em faturas de cartão${MF.reserve ? ` (${money(MF.reserve)} são reserva do teto, ainda não gastos)` : ''}.`);
   if (!future && T.pendCount) lines.push(`Ainda não pagos: ${sig(T.pendIn, T.pendOut)}.`);
   const invDue = future ? [] : Core.invoicesFor(Core.withPlanned(S, today(), ymC), ymC, today()).filter(f => !f.paid && f.total > 0);
   const invOpen = Core.round2(invDue.reduce((a, f) => a + f.total, 0));
@@ -310,6 +310,9 @@ function txItem(t) {
 }
 
 function invoiceRow(i) {
+  if (i.tx.reserve) return `<li class="tx plan"><span class="ic" style="background:${col(8)}">R</span>
+    <span><div class="d">Reserva do teto</div><div class="m">O que ainda falta gastar do teto de ${MESES[parseDate(i.tx.date).getMonth()]}</div></span>
+    <span class="a">− ${esc(money(i.amount))}</span></li>`;
   const t = i.tx, c = catById(t.cat);
   return `<li class="tx${t.virtual ? ' plan' : ''}" ${t.virtual ? `data-rec="${esc(t.rec)}"` : `data-tx="${esc(t.id)}"`} tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
@@ -972,6 +975,10 @@ function renderSettings() {
     <span><div class="d">${esc(c.name)}</div><div class="m">Fecha dia ${c.close} · vence dia ${c.due}${priorInfo(c)}</div></span><span></span></li>`).join('')
     : '<li class="empty">Nenhum cartão ainda.</li>';
   if (document.activeElement !== $('capIn')) $('capIn').value = S.cardCap ? fmtInput(S.cardCap) : '';
+  const cc = S.cards.find(c => c.cap);
+  $('capCard').innerHTML = '<option value="">Não reservar</option>' + S.cards.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('capCard').value = cc ? cc.id : '';
+  $('capCardW').hidden = !S.cards.length || !(S.cardCap > 0);
   if (!$('opForm').contains(document.activeElement)) {
     const o = S.opening || { amount: 0, date: '' };
     $('opAmt').value = o.amount ? fmtInput(Math.abs(o.amount)) : '';
@@ -1393,6 +1400,12 @@ document.addEventListener('change', e => {
     S.cardCap = v; commit(v ? `Teto de compras no cartão: ${money(v)} por mês` : 'Sem teto de compras no cartão');
     return;
   }
+  if (e.target.id === 'capCard') {
+    S.cards.forEach(c => { if (c.id === e.target.value) c.cap = true; else delete c.cap; });
+    const c = S.cards.find(x => x.cap);
+    commit(c ? `Previsão reserva o teto no cartão ${c.name}` : 'Previsão sem reserva do teto');
+    return;
+  }
   const bid = e.target.dataset?.budget;
   if (bid) {
     const c = S.cats.find(x => x.id === bid), raw = e.target.value.trim(), v = raw ? parseMoney(raw) : 0;
@@ -1734,7 +1747,7 @@ const KIND = { tx: 'Lançamento', goals: 'Meta', rec: 'Recorrente', cats: 'Categ
   invPaid: 'Fatura do cartão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
 const FIELD = { amount: 'valor', date: 'data', desc: 'descrição', status: 'situação', cat: 'categoria', card: 'cartão', n: 'parcelas', type: 'tipo',
   name: 'nome', budget: 'limite', color: 'cor', target: 'meta', saved: 'guardado', day: 'dia', done: 'meses lançados', end: 'fim', start: 'início',
-  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas',
+  close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas', cap: 'reserva do teto na previsão',
   dur: 'duração', st: 'situação do plantão', series: 'repetição', kind: 'estimativa do mês', notEst: 'mantido como plantão' };
 function descItem(key, v) {
   if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';

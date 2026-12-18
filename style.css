@@ -381,6 +381,8 @@ dialog::backdrop{background:#04140d99}
 .warn{color:var(--warn);font-weight:700;font-size:14px;margin:0}
 .fld.inl{display:flex;align-items:center;gap:10px;grid-template-columns:none}
 .fld.inl input{width:84px;flex:none;text-align:center}
+#capCard{width:100%;min-height:46px;padding:10px 12px;border:1px solid rgba(128,160,145,.35);border-radius:12px;background:transparent;font-size:16px}
+#capCard option{color:#111;background:#fff}
 .fld.inl span{font-size:15px;font-weight:600;color:inherit}
 .chips.wds{gap:6px}
 .chips.wds button{min-width:44px;justify-content:center;padding:0 10px}

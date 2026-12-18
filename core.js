@@ -351,7 +351,28 @@ function withPlanned(S, today, ymEnd) {
       virt.push(t);
     }
   }
-  return { ...S, tx: S.tx.concat(virt) };
+  return { ...S, tx: S.tx.concat(virt, capReserve(S, virt, today, ymEnd)) };
+}
+// Reserva do teto: o que ainda falta gastar do teto de compras no cartão, do mês atual até ymEnd, no cartão marcado com `cap`.
+// Desconta do teto as compras já lançadas e os recorrentes no cartão que ainda vão entrar, então nada conta em dobro.
+// O valor do mês é dividido pelos dias que faltam, antes e a partir do fechamento, para cair nas faturas certas.
+function capReserve(S, virt, today, ymEnd) {
+  const card = (S.cards || []).find(c => c.cap), out = [];
+  if (!card || !(S.cardCap > 0)) return out;
+  const V = { ...S, tx: S.tx.concat(virt) }, ym0 = today.slice(0, 7);
+  for (let ym = ym0, g = 0; ym <= ymEnd && g < 600; ym = addYm(ym, 1), g++) {
+    const left = round2(S.cardCap - cardSpend(V, ym));
+    if (!(left > 0)) continue;
+    const first = ym === ym0 ? Number(today.slice(8)) : 1, last = lastDay(ym), close = Math.min(card.close, last);
+    const before = Math.max(0, close - first), days = last - first + 1, a = round2(left * before / days);
+    for (const [amount, day] of [[a, first], [round2(left - a), Math.max(first, close)]]) {
+      if (!(amount > 0)) continue;
+      const date = dayIn(ym, day);
+      if ((S.invPaid || {})[invKey(card.id, dueYmOfClose(card, closeYmOf(card, date)))]) continue; // fatura já paga
+      out.push({ id: 'r-' + date, type: 'out', amount, desc: 'Reserva do teto', cat: '', date, status: 'pago', card: card.id, n: 1, virtual: true, reserve: true });
+    }
+  }
+  return out;
 }
 // Previsão do mês pelo dinheiro que entra e sai da conta (mês atual e futuros; meses passados: null).
 // Conta lançamentos, recorrentes que ainda vão entrar e as faturas que vencem no mês.
@@ -367,7 +388,8 @@ function monthForecast(S, today, ym) {
   }
   const invoices = round2(invoiceTotals(V).reduce((a, x) => a + (x.dueYm === ym ? x.total : 0), 0));
   inc = round2(inc); cash = round2(cash);
-  return { inc, cash, invoices, out: round2(cash + invoices), bal: round2(inc - cash - invoices), cats };
+  const reserve = round2(cardItems(V).reduce((a, i) => a + (i.dueYm === ym && i.tx.reserve ? i.amount : 0), 0));
+  return { inc, cash, invoices, reserve, out: round2(cash + invoices), bal: round2(inc - cash - invoices), cats };
 }
 // Saldo previsto dia a dia, de hoje até o fim do 12º mês (contando o atual).
 // Parte do saldo em conta de hoje e soma, cada um na sua data:
@@ -452,7 +474,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, capReserve, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);
