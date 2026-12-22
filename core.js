@@ -47,6 +47,7 @@ function migrate(input, today) {
     cardCap: isFinite(d.cardCap) && d.cardCap > 0 ? round2(Number(d.cardCap)) : 0,
     opening: d.opening && isFinite(d.opening.amount) ? { amount: round2(Number(d.opening.amount)), date: isDate(d.opening.date) ? d.opening.date : '' } : { amount: 0, date: '' }
   };
+  out.tax = cleanTax(d.tax, out.tx);
   if (from < 2 || out.tx.some(t => t.status !== 'pago' && t.status !== 'previsto')) {
     // v1 não tinha status: o que já passou foi pago, o que tem data futura fica previsto.
     out.tx.forEach(t => { if (t.status !== 'pago' && t.status !== 'previsto') t.status = t.date <= today ? 'pago' : 'previsto'; });
@@ -338,6 +339,65 @@ function syncShifts(S, opts) {
   return changed;
 }
 
+/* ---------- imposto das NFs de plantão ----------
+   Plantões do mês M → NF em M+1 → imposto vence em M+`delay`, no dia `day`.
+   Valor = `pct`% da soma dos plantões de M nos hospitais com nf: true. */
+const TAX_DEF = { on: false, pct: 15, day: 20, delay: 2, cat: '', from: '' };
+const TAX_ID = /^imp-\d{4}-(0[1-9]|1[0-2])$/;
+// Categoria padrão: a dos lançamentos "imp-AAAA-MM" que já existem; se não houver, Outros.
+function taxDefaultCat(tx) {
+  const t = (tx || []).filter(x => TAX_ID.test(x.id) && x.cat).sort((a, b) => b.id.localeCompare(a.id))[0];
+  return t ? t.cat : 'out-outros';
+}
+function cleanTax(t, tx) {
+  t = t && typeof t === 'object' && !Array.isArray(t) ? t : {};
+  const num = (v, lo, hi, def) => { const n = Number(v); return isFinite(n) && n >= lo && n <= hi ? n : def; };
+  return {
+    on: t.on === true,
+    pct: round2(num(t.pct, 0, 100, TAX_DEF.pct)),
+    day: Math.round(num(t.day, 1, 31, TAX_DEF.day)),
+    delay: Math.round(num(t.delay, 0, 12, TAX_DEF.delay)),
+    cat: typeof t.cat === 'string' && t.cat ? t.cat : taxDefaultCat(tx),
+    from: isYm(t.from) ? t.from : ''
+  };
+}
+const pctLabel = p => String(round2(p)).replace('.', ',');
+const taxDesc = (T, ym) => `Impostos (${pctLabel(T.pct)}% das NFs de ${ymLabel(ym)})`;
+// Base de cada mês de plantão: soma (reais, ou a estimativa se não houver reais) dos hospitais que emitem NF.
+function taxBases(S) {
+  const nf = new Set((S.hospitals || []).filter(h => h.nf === true).map(h => h.id)), base = {};
+  for (const g of Object.values(shiftGroups(S))) if (nf.has(g.hosp) && g.total) base[g.ym] = round2((base[g.ym] || 0) + g.total);
+  return base;
+}
+// Mantém um lançamento previsto por mês de vencimento ("imp-AAAA-MM"). Devolve quantas mudanças fez.
+// Nunca mexe em pago ou manual, nem em nada que vença antes de `from`. Desligado: não faz nada.
+function syncTaxes(S) {
+  const T = S.tax;
+  if (!T || T.on !== true || !isYm(T.from)) return 0;
+  const want = {};
+  for (const [ym, b] of Object.entries(taxBases(S))) {
+    const due = addYm(ym, T.delay), amount = round2(b * T.pct / 100);
+    if (due >= T.from && amount > 0) want[due] = { ym, amount, date: dayIn(due, T.day) };
+  }
+  const cat = T.cat || 'out-outros';
+  let changed = 0;
+  S.tx = S.tx.filter(t => {
+    if (!TAX_ID.test(t.id)) return true;
+    const due = t.id.slice(4), w = want[due];
+    if (due < T.from || t.status === 'pago' || t.manual) return true;
+    if (!w) { if (t.tax) { changed++; return false; } return true; } // só remove o que foi criado ou adotado
+    const v = { type: 'out', amount: w.amount, date: w.date, desc: taxDesc(T, w.ym), cat, status: 'previsto', tax: w.ym };
+    if (Object.keys(v).some(k => t[k] !== v[k])) { Object.assign(t, v); changed++; }
+    return true;
+  });
+  for (const [due, w] of Object.entries(want)) {
+    if (S.tx.some(t => t.id === 'imp-' + due)) continue;
+    S.tx.push({ id: 'imp-' + due, at: 0, type: 'out', cat, amount: w.amount, date: w.date, desc: taxDesc(T, w.ym), status: 'previsto', tax: w.ym });
+    changed++;
+  }
+  return changed;
+}
+
 /* ---------- projeção ---------- */
 // Cópia de S com os recorrentes ainda não lançados (do mês de hoje até `ymEnd`) como lançamentos virtuais.
 // Não altera S: os virtuais servem só para os cálculos de previsão.
@@ -474,7 +534,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, capReserve, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, syncTaxes, taxBases, cleanTax, taxDefaultCat, taxDesc, TAX_DEF, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, capReserve, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -41,8 +41,8 @@
   const MAPS = ['invPaid'];
   const isColl = a => Array.isArray(a) && a.every(x => x && typeof x === 'object' && typeof x.id === 'string');
   const isMap = o => o && typeof o === 'object' && !Array.isArray(o);
-  // Receitas de plantão ainda não recebidas são recalculadas pelo app: não vale perguntar sobre elas.
-  const defaultDerived = (key, it) => key === 'tx' && !!it.shift && it.status !== 'pago' && !it.manual;
+  // Receitas de plantão e impostos das NFs ainda previstos são recalculados pelo app: não vale perguntar sobre eles.
+  const defaultDerived = (key, it) => key === 'tx' && (!!it.shift || !!it.tax) && it.status !== 'pago' && !it.manual;
 
   // Devolve { merged, conflicts }. Em conflito, merged fica com a versão deste aparelho até a pessoa escolher.
   function merge3(base, local, remote, opts) {

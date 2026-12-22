@@ -17,6 +17,7 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Plantão com início, duração (6, 12, 24 h ou outra, com padrão por hospital) e situação agendado/feito; o noturno pertence ao dia em que começa; aviso quando dois plantões se sobrepõem
 - Repetição: diária, semanal (vários dias, a cada N semanas), mensal no mesmo dia ou na mesma posição, ou a cada N dias; termina numa data ou após N vezes, com prévia para desmarcar datas; ao editar/excluir escolhe só este, este e os próximos ou todos, e pergunta antes de mexer em mês já recebido
 - Estimativa do mês: total esperado de um hospital que não vira bolinha; quando há plantões lançados no mesmo mês vale a soma deles (nunca os dois) e o app mostra quanto falta
+- Imposto das NFs de plantão (Ajustes): plantões do mês M viram NF em M+1 e o imposto vence em M+2, dia 20 (percentual, dia, meses e categoria ajustáveis). O app lança um previsto por mês ("imp-AAAA-MM") com 15% da soma dos plantões dos hospitais marcados com "Emito NF por este hospital"; adota os "imp-" que já existem, nunca mexe em pago ou ajustado à mão e não cria nada antes do primeiro mês escolhido
 - Funciona como app no celular (PWA): ícone na tela inicial e uso sem internet
 - Backup em arquivo .json, exportação para planilha (CSV) e lembrete quando o último backup tem mais de 7 dias
 - Metas de economia com quanto falta e quanto guardar por mês

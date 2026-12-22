@@ -17,7 +17,7 @@ const DEF_CATS = [
   ['Salário','in',5],['Freelance','in',0],['Investimentos','in',6],['Outros','in',8]
 ];
 function freshState() {
-  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' }, cards:[], invPaid:{}, cardCap:0, hospitals:[], shifts:[], minBalance:null,
+  return { v:Core.SCHEMA, sample:false, tx:[], goals:[], rec:[], opening:{ amount:0, date:'' }, cards:[], invPaid:{}, cardCap:0, hospitals:[], shifts:[], minBalance:null, tax:{ ...Core.TAX_DEF, cat:'out-outros' },
     cats: DEF_CATS.map(([name,type,color]) => ({ id: type + '-' + name.toLowerCase().normalize('NFD').replace(/[^a-z]/g,''), name, type, color })) };
 }
 function sampleState() {
@@ -190,6 +190,7 @@ function render() {
   let ch = genRecurring();
   if (S.hospitals.length && !S.cats.some(c => c.id === PLANT_CAT)) { S.cats.push({ id: PLANT_CAT, name: 'Plantões', type: 'in', color: 2 }); ch++; }
   ch += Core.syncShifts(S, { cat: PLANT_CAT });
+  ch += Core.syncTaxes(S);
   if (ch) save();
   renderHome(); renderBudgets(); renderInvoices(); renderProjection(); renderShifts(); renderTx(); renderBackupInfo(); renderGoals(); renderSettings(); renderSync();
 }
@@ -358,6 +359,38 @@ function renderInvoices() {
     ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : f.prior ? '' : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
   </article>`).join('');
 }
+
+/* ---------- imposto das NFs ---------- */
+const nextYm = () => Core.addYm(ymKey(new Date()), 1); // padrão do primeiro vencimento: mês seguinte à ativação
+function renderTax() {
+  const T = S.tax || Core.cleanTax(null, S.tx), outs = S.cats.filter(c => c.type === 'out');
+  const nf = S.hospitals.filter(h => h.nf === true).map(h => h.name);
+  const next = S.tx.filter(t => t.tax && t.status === 'previsto' && t.date >= today()).sort((a, b) => a.date.localeCompare(b.date))[0];
+  $('taxHint').textContent = (nf.length ? `Hospitais com NF: ${nf.join(', ')}.` : 'Nenhum hospital marcado com “Emito NF por este hospital” (Plantões > Hospitais).')
+    + (T.on && next ? ` Próximo: ${money(next.amount)} em ${dmy(next.date)}${next.date.slice(0, 4) !== today().slice(0, 4) ? ' de ' + next.date.slice(0, 4) : ''} (NFs de ${Core.ymLabel(next.tax)}).` : '');
+  if ($('taxForm').contains(document.activeElement)) return;
+  $('taxOn').checked = T.on;
+  $('taxPct').value = String(T.pct).replace('.', ',');
+  $('taxDay').value = T.day; $('taxDelay').value = T.delay;
+  $('taxFrom').value = T.from || nextYm();
+  $('taxCat').innerHTML = outs.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('taxCat').value = outs.some(c => c.id === T.cat) ? T.cat : (outs.some(c => c.id === 'out-outros') ? 'out-outros' : (outs[0] || {}).id || '');
+}
+$('taxForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const err = m => { $('taxErr').textContent = m; };
+  const pct = Number(String($('taxPct').value).replace(',', '.')), day = Number($('taxDay').value), delay = Number($('taxDelay').value), from = $('taxFrom').value, cat = $('taxCat').value;
+  if (!(pct > 0 && pct <= 100)) return err('Percentual entre 0 e 100.');
+  if (!(Number.isInteger(day) && day >= 1 && day <= 31)) return err('Dia do vencimento entre 1 e 31.');
+  if (!(Number.isInteger(delay) && delay >= 0 && delay <= 12)) return err('Meses após o plantão entre 0 e 12.');
+  if (!/^\d{4}-\d\d$/.test(from)) return err('Escolha o primeiro mês de vencimento.');
+  if (!cat) return err('Escolha a categoria.');
+  err('');
+  const before = snapshot(), on = $('taxOn').checked;
+  S.tax = { on, pct: Math.round(pct * 100) / 100, day, delay, cat, from };
+  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  commit(on ? 'Imposto das NFs ligado' : 'Imposto das NFs salvo (desligado)', before);
+});
 
 /* ---------- plantões ---------- */
 const PLANT_CAT = 'in-plantoes';
@@ -560,6 +593,7 @@ function openHosp(h) {
   $('hPay').value = h ? h.payDay : ''; $('hDelay').value = h ? h.delay : 1;
   const inf = h ? Core.shiftInfo(S, { hosp: h.id }) : { start: Core.DEF_START, dur: Core.DEF_DUR };
   $('hStart').value = inf.start; $('hDur').value = String(inf.dur);
+  $('hNf').checked = !!(h && h.nf === true);
   const used = usedColors();
   pickColor = h && Number.isInteger(h.color) ? h.color : ([0, 2, 1, 4, 6, 3, 5, 7, 8].find(i => !used.includes(i)) ?? 8);
   drawColors();
@@ -584,7 +618,8 @@ $('hospForm').addEventListener('submit', e => {
     // só grava início/duração se mudaram (plantões antigos sem horário próprio passam a usar o novo padrão)
     if (start !== inf.start) h.start = start;
     if (dur !== inf.dur) h.dur = dur;
-  } else S.hospitals.push({ id: 'hosp-' + uid(), name, value, payDay, delay, color: pickColor, start, dur });
+    const nf = $('hNf').checked; if (nf !== (h.nf === true)) h.nf = nf;
+  } else { const h = { id: 'hosp-' + uid(), name, value, payDay, delay, color: pickColor, start, dur }; if ($('hNf').checked) h.nf = true; S.hospitals.push(h); }
   $('hospDlg').close();
   commit(editHosp ? 'Hospital atualizado' : 'Hospital cadastrado', before);
 });
@@ -979,6 +1014,7 @@ function renderSettings() {
   $('capCard').innerHTML = '<option value="">Não reservar</option>' + S.cards.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
   $('capCard').value = cc ? cc.id : '';
   $('capCardW').hidden = !S.cards.length || !(S.cardCap > 0);
+  renderTax();
   if (!$('opForm').contains(document.activeElement)) {
     const o = S.opening || { amount: 0, date: '' };
     $('opAmt').value = o.amount ? fmtInput(Math.abs(o.amount)) : '';
@@ -1196,7 +1232,7 @@ $('txForm').addEventListener('submit', e => {
   else S.tx.push(tx = { id: uid(), at: Date.now(), ...data });
   if (!onCard) { delete tx.card; delete tx.n; }
   const old = editTx && before.tx.find(x => x.id === tx.id);
-  if (tx.shift && old && tx.status === 'previsto' && (old.amount !== tx.amount || old.date !== tx.date)) tx.manual = true;
+  if ((tx.shift || tx.tax) && old && tx.status === 'previsto' && (old.amount !== tx.amount || old.date !== tx.date)) tx.manual = true;
   let msg = editTx ? 'Lançamento atualizado' : (data.type === 'in' ? 'Receita lançada' : onCard ? `Compra no cartão lançada${parc > 1 ? ` em ${parc}x` : ''}` : 'Despesa lançada');
   if ($('fRep').checked && !tx.rec) {
     const ym = date.slice(0, 7);
@@ -1744,11 +1780,12 @@ async function logout() {
 
 /* conflitos */
 const KIND = { tx: 'Lançamento', goals: 'Meta', rec: 'Recorrente', cats: 'Categoria', cards: 'Cartão', hospitals: 'Hospital', shifts: 'Plantão',
-  invPaid: 'Fatura do cartão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
+  invPaid: 'Fatura do cartão', tax: 'Imposto das NFs de plantão', opening: 'Saldo inicial', cardCap: 'Teto do cartão', minBalance: 'Saldo mínimo da projeção' };
 const FIELD = { amount: 'valor', date: 'data', desc: 'descrição', status: 'situação', cat: 'categoria', card: 'cartão', n: 'parcelas', type: 'tipo',
   name: 'nome', budget: 'limite', color: 'cor', target: 'meta', saved: 'guardado', day: 'dia', done: 'meses lançados', end: 'fim', start: 'início',
   close: 'fechamento', due: 'vencimento', value: 'valor', payDay: 'dia de pagamento', delay: 'atraso', hosp: 'hospital', manual: 'ajuste manual', prior: 'parcelas já contratadas', cap: 'reserva do teto na previsão',
-  dur: 'duração', st: 'situação do plantão', series: 'repetição', kind: 'estimativa do mês', notEst: 'mantido como plantão' };
+  dur: 'duração', st: 'situação do plantão', series: 'repetição', kind: 'estimativa do mês', notEst: 'mantido como plantão',
+  tax: 'mês dos plantões do imposto', nf: 'emite NF', on: 'ligado', pct: 'percentual', from: 'primeiro vencimento' };
 function descItem(key, v) {
   if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';
   const nm = x => x.desc || catById(x.cat).name;
@@ -1762,6 +1799,7 @@ function descItem(key, v) {
     case 'shifts': return `${(hospById(v.hosp) || {}).name || 'Hospital'} · ${dmy(v.date)} · ${money(v.value)}`;
     case 'invPaid': return typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) ? `Paga em ${dmy(v)}` : 'Paga';
     case 'opening': return money(v.amount) + (v.date ? ` em ${dmy(v.date)}` : '');
+    case 'tax': return `${v.on ? 'Ligado' : 'Desligado'} · ${String(v.pct).replace('.', ',')}% · dia ${v.day} · ${v.delay} ${v.delay === 1 ? 'mês' : 'meses'} após o plantão${v.from ? ' · a partir de ' + Core.ymLabel(v.from) : ''} · ${catById(v.cat).name}`;
     case 'cardCap': case 'minBalance': return typeof v === 'number' ? money(v) : 'Sem valor';
     default: return JSON.stringify(v).slice(0, 80);
   }

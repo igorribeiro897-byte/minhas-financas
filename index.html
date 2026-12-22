@@ -223,6 +223,25 @@
           <label class="fld" id="capCardW" hidden><span>Reservar o teto na previsão, no cartão</span><select id="capCard"></select></label>
           <p class="hint">Com a reserva, a previsão já desconta o que ainda falta gastar do teto em cada mês. Conforme você lança as compras, a reserva diminui.</p>
         </article>
+        <article class="card" id="taxCard">
+          <h2>Imposto das NFs de plantão</h2>
+          <p class="hint">Plantões feitos num mês viram NF no mês seguinte, e o imposto vence depois. O app lança o imposto previsto de cada mês sobre os hospitais marcados com “Emito NF por este hospital”. Lançamentos já pagos ou ajustados à mão nunca são alterados.</p>
+          <form id="taxForm" class="opform">
+            <label class="chk"><input type="checkbox" id="taxOn"><span>Lançar o imposto automaticamente</span></label>
+            <div class="row2">
+              <label class="fld"><span>Percentual (%)</span><input id="taxPct" inputmode="decimal" aria-label="Percentual do imposto"></label>
+              <label class="fld"><span>Dia do vencimento</span><input type="number" id="taxDay" min="1" max="31" inputmode="numeric"></label>
+            </div>
+            <div class="row2">
+              <label class="fld"><span>Meses após o plantão</span><input type="number" id="taxDelay" min="0" max="12" inputmode="numeric"></label>
+              <label class="fld"><span>Primeiro vencimento</span><input type="month" id="taxFrom"></label>
+            </div>
+            <label class="fld"><span>Categoria</span><select id="taxCat"></select></label>
+            <p class="hint" id="taxHint"></p>
+            <p class="err" id="taxErr"></p>
+            <button class="btn">Salvar imposto</button>
+          </form>
+        </article>
         <article class="card">
           <h2>Aparência</h2>
           <div class="seg" role="radiogroup" aria-label="Tema">
@@ -367,6 +386,7 @@
       <label class="fld"><span>Início padrão</span><input type="time" id="hStart" value="07:00"></label>
       <label class="fld"><span>Duração padrão (h)</span><input type="number" id="hDur" min="1" max="48" step="0.5" inputmode="decimal" value="12"></label>
     </div>
+    <label class="chk"><input type="checkbox" id="hNf"><span>Emito NF por este hospital</span></label>
     <div class="fld"><span>Cor no calendário</span><div class="swatches" id="hColors" role="radiogroup" aria-label="Cor do hospital"></div><p class="hint" id="hColorHint"></p></div>
     <p class="err" id="hospErr"></p>
     <div class="sheet-f">

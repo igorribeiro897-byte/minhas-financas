@@ -3,7 +3,7 @@
 // Fontes: usa a cópia guardada primeiro.
 // Supabase (outro domínio): nunca passa pelo cache.
 const PREFIX = 'minhas-financas-';
-const CACHE = PREFIX + 'v15';
+const CACHE = PREFIX + 'v16';
 const SHELL = ['./', './index.html', './style.css', './core.js', './sync.js', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon.png'];
 
