@@ -78,12 +78,19 @@ function splitInstallments(total, n) {
 }
 const invKey = (cardId, dueYm) => cardId + '|' + dueYm;
 const cardOf = (S, t) => t.card && (S.cards || []).find(c => c.id === t.card);
-// Todas as parcelas de todas as compras no cartão, já na fatura certa.
+// Estorno na fatura: receita lançada em um cartão. Abate da fatura; não é dinheiro na conta nem receita do mês.
+const isCredit = (S, t) => t.type === 'in' && !!cardOf(S, t);
+// Todas as parcelas de todas as compras no cartão, já na fatura certa (estornos entram negativos).
 function cardItems(S) {
   const out = [];
   for (const t of S.tx) {
     const card = cardOf(S, t);
-    if (!card || t.type !== 'out') continue;
+    if (!card) continue;
+    if (t.type === 'in') { // estorno: abate da fatura, em um valor só
+      const dueYm = dueYmOfClose(card, closeYmOf(card, t.date));
+      out.push({ key: invKey(card.id, dueYm), cardId: card.id, dueYm, tx: t, k: 1, n: 1, amount: -t.amount, credit: true });
+      continue;
+    }
     const n = t.n || 1, parts = splitInstallments(t.amount, n), c0 = closeYmOf(card, t.date);
     parts.forEach((amount, k) => {
       const dueYm = dueYmOfClose(card, addYm(c0, k));
@@ -105,27 +112,33 @@ function cleanPrior(p) {
 }
 const priorOf = card => (card && card.prior && typeof card.prior === 'object') ? card.prior : {};
 // Total de cada fatura (compras lançadas + parcelas já contratadas), por chave cartão|mês de vencimento.
+// Fatura nunca fica negativa: o crédito que sobra passa para a próxima fatura do cartão (campo `carry`, negativo).
 function invoiceTotals(S) {
   const tot = {};
   const add = (cardId, dueYm, v) => { const key = invKey(cardId, dueYm); (tot[key] = tot[key] || { key, cardId, dueYm, total: 0 }).total += v; };
   for (const i of cardItems(S)) add(i.cardId, i.dueYm, i.amount);
   for (const c of S.cards || []) for (const [ym, v] of Object.entries(priorOf(c))) if (isYm(ym) && v > 0) add(c.id, ym, v);
-  return Object.values(tot).map(x => ({ ...x, total: round2(x.total) }));
+  const left = {};
+  return Object.values(tot).sort((a, b) => a.dueYm.localeCompare(b.dueYm)).map(x => {
+    const carry = left[x.cardId] || 0, v = round2(x.total + carry);
+    left[x.cardId] = Math.min(0, v);
+    return { ...x, total: Math.max(0, v), carry };
+  });
 }
 // Faturas que vencem em `dueYm`, uma por cartão cadastrado (mesmo vazia).
 function invoicesFor(S, dueYm, today) {
-  const items = cardItems(S).filter(i => i.dueYm === dueYm);
+  const items = cardItems(S).filter(i => i.dueYm === dueYm), totals = invoiceTotals(S);
   return (S.cards || []).map(card => {
     const its = items.filter(i => i.cardId === card.id).sort((a, b) => a.tx.date.localeCompare(b.tx.date));
     const { closeDate, dueDate } = invoiceDates(card, dueYm);
     const key = invKey(card.id, dueYm), paidOn = (S.invPaid || {})[key] || '';
     const prior = round2(Number(priorOf(card)[dueYm]) || 0);
-    const total = round2(its.reduce((a, i) => a + i.amount, 0) + prior);
+    const T = totals.find(x => x.key === key), total = T ? T.total : 0, carry = T ? T.carry : 0;
     let state = 'aberta';
     if (paidOn) state = 'paga';
     else if (today && today > dueDate) state = 'vencida';
     else if (today && today >= closeDate) state = 'fechada';
-    return { key, card, dueYm, closeDate, dueDate, items: its, prior, total, paid: !!paidOn, paidOn, state };
+    return { key, card, dueYm, closeDate, dueDate, items: its, prior, carry, total, paid: !!paidOn, paidOn, state };
   });
 }
 // Total de compras novas no cartão (pela data da compra, valor cheio), somando todos os cartões.
@@ -158,7 +171,7 @@ function accountBalance(S, until) {
 function monthTotals(S, ym) {
   const r = { inc: 0, out: 0, pendIn: 0, pendOut: 0, pendCount: 0 };
   for (const t of S.tx) {
-    if (t.date.slice(0, 7) !== ym) continue;
+    if (t.date.slice(0, 7) !== ym || isCredit(S, t)) continue;
     if (t.type === 'in') r.inc += t.amount; else r.out += t.amount;
     if (t.status === 'previsto') { r.pendCount++; if (t.type === 'in') r.pendIn += t.amount; else r.pendOut += t.amount; }
   }
@@ -171,7 +184,7 @@ const defaultStatus = (date, today) => date <= today ? 'pago' : 'previsto';
 function monthPaid(S, ym) {
   let inc = 0, out = 0;
   for (const t of S.tx) {
-    if (t.date.slice(0, 7) !== ym || t.status === 'previsto') continue;
+    if (t.date.slice(0, 7) !== ym || t.status === 'previsto' || isCredit(S, t)) continue;
     if (t.type === 'in') inc += t.amount; else out += t.amount;
   }
   return { inc: round2(inc), out: round2(out) };
@@ -521,7 +534,7 @@ function toCSV(S, names) {
   const num = v => (Math.round(v * 100) / 100).toFixed(2).replace('.', ',');
   const head = ['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Situação', 'Cartão', 'Parcelas'];
   const rows = S.tx.slice().sort((a, b) => a.date.localeCompare(b.date) || (a.at || 0) - (b.at || 0)).map(t => [
-    t.date.split('-').reverse().join('/'), t.type === 'in' ? 'Receita' : 'Despesa', cat(t.cat), t.desc || '',
+    t.date.split('-').reverse().join('/'), t.type === 'in' && t.card ? 'Estorno' : t.type === 'in' ? 'Receita' : 'Despesa', cat(t.cat), t.desc || '',
     (t.type === 'in' ? '' : '-') + num(t.amount),
     t.card ? 'Cartão' : t.status === 'previsto' ? (t.type === 'in' ? 'A receber' : 'A pagar') : (t.type === 'in' ? 'Recebido' : 'Pago'),
     t.card ? card(t.card) : '', t.card ? (t.n || 1) : ''
@@ -534,7 +547,7 @@ const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const backupDue = (last, today, snoozeUntil) => !(snoozeUntil && snoozeUntil > today) && (!last || daysBetween(last, today) > 7);
 
 const Core = { SCHEMA, pad, ymd, ymKey, parseDate, addYm, diffYm, lastDay, endOfMonth, round2, uid, parseMoney,
-  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, syncTaxes, taxBases, cleanTax, taxDefaultCat, taxDesc, TAX_DEF, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, capReserve, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
+  migrate, accountBalance, projection, toCSV, daysBetween, backupDue, shiftKey, shiftPayDate, shiftGroups, syncShifts, syncTaxes, taxBases, cleanTax, taxDefaultCat, taxDesc, TAX_DEF, shiftInfo, shiftEnd, shiftOverlaps, estCandidates, shiftReceived, isEst, weekdayPos, nthWeekday, repeatDates, DEF_START, DEF_DUR, ymLabel, closeYmOf, dueYmOfClose, invoiceDates, splitInstallments, invKey, cardItems, isCredit, invoicesFor, invoiceTotals, cleanPrior, cardSpend, paidInvoices, monthTotals, monthPaid, withPlanned, capReserve, monthForecast, homeForecast, defaultStatus, recDate, recActive, recDesc, recEnd, recTx, genRecurring, pendingFor };
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;
 else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

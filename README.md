@@ -8,6 +8,7 @@ App web de finanças pessoais feito em HTML, CSS e JavaScript puro, sem dependê
 - Lançamentos recorrentes e parcelados
 - Saldo inicial com data e situação de cada lançamento (pago ou previsto)
 - Cartões de crédito: faturas por mês de vencimento, parcelas nas faturas seguintes e teto mensal de compras
+- Estorno na fatura: receita lançada em um cartão abate da fatura; não conta como receita nem entra no saldo da conta, e o crédito que sobrar passa para a próxima fatura
 - Reserva do teto na previsão (opcional): desconta o que ainda falta gastar do teto de cada mês, no cartão escolhido
 - Parcelas já contratadas: valor das faturas futuras de compras feitas antes do app (entra na fatura e na projeção, não no teto nem nos gastos do mês)
 - Mês atual e futuros na tela inicial: sobra prevista, com recorrentes que ainda vão entrar e faturas que vencem no mês

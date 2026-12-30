@@ -122,7 +122,7 @@ const INV_LABEL = { aberta: 'Aberta', fechada: 'Fechada', vencida: 'Vencida', pa
 const catById = id => S.cats.find(c => c.id === id) || { id, name: 'Sem categoria', color: 8, type: 'out' };
 const col = i => `var(--c${Math.max(0, Math.min(8, i | 0))})`;
 const monthTx = d => { const k = ymKey(d); return S.tx.filter(t => t.date.slice(0,7) === k); };
-const sum = (arr, type) => arr.reduce((a, t) => a + (t.type === type ? t.amount : 0), 0);
+const sum = (arr, type) => arr.reduce((a, t) => a + (t.type === type && !Core.isCredit(S, t) ? t.amount : 0), 0); // estorno na fatura não é receita
 
 /* ---------- recurring ---------- */
 const recDesc = (r, ym) => Core.recDesc(r, ym, catById(r.cat).name);
@@ -304,21 +304,18 @@ function txItem(t) {
   const prev = t.status === 'previsto';
   return `<li class="tx${prev ? ' plan' : ''}" data-tx="${esc(t.id)}" tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}${prev ? `<span class="rc">${t.type === 'in' ? 'a receber' : 'a pagar'}</span>` : ''}${cardById(t.card) ? `<span class="rc">${esc(cardById(t.card).name)}${t.n > 1 ? ' · ' + t.n + 'x' : ''}</span>` : ''}</div></span>
+    <span><div class="d">${esc(t.desc || c.name)}</div><div class="m">${esc(c.name)} · ${d.getDate()} ${MESES[d.getMonth()].slice(0,3)}${t.rec ? '<span class="rc" title="Recorrente">↻ mensal</span>' : ''}${prev ? `<span class="rc">${t.type === 'in' ? 'a receber' : 'a pagar'}</span>` : ''}${cardById(t.card) ? `<span class="rc">${t.type === 'in' ? 'Estorno · ' : ''}${esc(cardById(t.card).name)}${t.n > 1 ? ' · ' + t.n + 'x' : ''}</span>` : ''}</div></span>
     <span class="a ${prev ? '' : t.type}">${t.type === 'in' ? '+' : '−'} ${esc(money(t.amount))}</span>
     ${prev ? `<button type="button" class="btn sm ghost" data-pay="${esc(t.id)}" aria-label="Marcar ${esc(t.desc || c.name)} como ${t.type === 'in' ? 'recebido' : 'pago'}">${t.type === 'in' ? 'Recebi' : 'Paguei'}</button>` : ''}
   </li>`;
 }
 
 function invoiceRow(i) {
-  if (i.tx.reserve) return `<li class="tx plan"><span class="ic" style="background:${col(8)}">R</span>
-    <span><div class="d">Reserva do teto</div><div class="m">O que ainda falta gastar do teto de ${MESES[parseDate(i.tx.date).getMonth()]}</div></span>
-    <span class="a">− ${esc(money(i.amount))}</span></li>`;
   const t = i.tx, c = catById(t.cat);
   return `<li class="tx${t.virtual ? ' plan' : ''}" ${t.virtual ? `data-rec="${esc(t.rec)}"` : `data-tx="${esc(t.id)}"`} tabindex="0" role="button" aria-label="Editar ${esc(t.desc || c.name)}">
     <span class="ic" style="background:${col(c.color)}">${esc(c.name.charAt(0))}</span>
-    <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · ${t.virtual ? 'recorrente, prevista para' : 'compra em'} ${dm(t.date)}</div></span>
-    <span class="a">− ${esc(money(i.amount))}</span></li>`;
+    <span><div class="d">${esc(t.desc || c.name)}${i.n > 1 ? ` (${i.k}/${i.n})` : ''}</div><div class="m">${esc(c.name)} · ${t.virtual ? 'recorrente, prevista para' : i.credit ? 'estorno em' : 'compra em'} ${dm(t.date)}</div></span>
+    <span class="a${i.credit ? ' in' : ''}">${i.credit ? '+' : '−'} ${esc(money(Math.abs(i.amount)))}</span></li>`;
 }
 function priorInfo(c) {
   const ks = Object.keys(c.prior || {}).sort(), ym0 = ymKey(new Date()), fut = ks.filter(k => k >= ym0);
@@ -326,7 +323,11 @@ function priorInfo(c) {
   return ` · parcelas antigas: ${money(fut.reduce((a, k) => a + c.prior[k], 0))} até ${ymShort(fut.at(-1))}`;
 }
 function renderInvoices() {
-  const ym = ymKey(cur), invs = Core.invoicesFor(Core.withPlanned(S, today(), ym), ym, today()); // inclui os recorrentes no cartão que ainda vão entrar
+  const ym = ymKey(cur), invs = Core.invoicesFor(Core.withPlanned(S, today(), ym), ym, today()).map(f => { // inclui os recorrentes no cartão que ainda vão entrar
+    // a reserva do teto é só previsão: aparece à parte, para o valor bater com a fatura do banco
+    const res = Core.round2(f.items.reduce((a, i) => a + (i.tx.reserve ? i.amount : 0), 0));
+    return { ...f, res, total: Math.max(0, Core.round2(f.total - res)), items: f.items.filter(i => !i.tx.reserve) };
+  });
   const mes = MESES[cur.getMonth()];
   // home
   $('homeInv').innerHTML = !S.cards.length
@@ -356,6 +357,8 @@ function renderInvoices() {
       ? `<button type="button" class="btn sm ghost" data-invpay="${esc(f.key)}">Desmarcar pagamento</button>`
       : `<button type="button" class="btn sm em" data-invpay="${esc(f.key)}">Marcar como paga</button>`}</div>` : ''}
     ${f.prior ? `<p class="hint">Inclui ${esc(money(f.prior))} de parcelas já contratadas.</p>` : ''}
+    ${f.res ? `<p class="hint">Fora do valor: ${esc(money(f.res))} de reserva do teto, contada só na previsão.</p>` : ''}
+    ${f.carry ? `<p class="hint">Desconta ${esc(money(-f.carry))} de crédito da fatura anterior.</p>` : ''}
     ${f.items.length ? `<details><summary>${f.items.length} ${f.items.length > 1 ? 'itens' : 'item'}</summary><ul class="txlist">${f.items.map(invoiceRow).join('')}</ul></details>` : f.prior ? '' : '<p class="hint">Nenhuma compra nesta fatura.</p>'}
   </article>`).join('');
 }
@@ -1104,14 +1107,19 @@ function drawCatChips() {
 }
 let pickCard = '';
 function drawPay() {
-  const show = txType() === 'out' && S.cards.length > 0 && !editRec;
+  const inc = txType() === 'in', show = S.cards.length > 0 && !editRec && !(editTx && editTx.shift);
   $('payW').hidden = !show;
   if (!show) pickCard = '';
   if (pickCard && !cardById(pickCard)) pickCard = '';
   const opts = [['', 'Conta / dinheiro']].concat(S.cards.map(c => [c.id, c.name]));
   $('fPay').innerHTML = opts.map(([id, name]) => `<button type="button" data-pm="${esc(id)}" class="${id === pickCard ? 'on' : ''}" aria-pressed="${id === pickCard}">${esc(name)}</button>`).join('');
   const onCard = !!pickCard;
-  $('parcW').hidden = !onCard;
+  $('payW').firstElementChild.textContent = inc ? 'Entra em (escolha um cartão se for estorno na fatura)' : 'Pagamento';
+  $('parcW').hidden = !onCard || inc;
+  if (!editRec) {
+    $('repBox').hidden = (onCard && inc) || !!(editTx && (editTx.rec || editTx.shift));
+    if (onCard && inc) $('fRep').checked = false;
+  }
   if (!editRec) $('stW').hidden = onCard;
   $('fRepL').textContent = onCard ? 'Repetir todo mês (assinatura no cartão)' : 'Repetir todo mês';
   $('repNW').hidden = editRec ? false : onCard || !$('fRep').checked;
@@ -1121,6 +1129,11 @@ function drawCardHint() {
   const el = $('fCardHint'); el.className = 'hint'; el.textContent = '';
   const card = cardById(pickCard), date = $('fDate').value;
   if (!card || !date) return;
+  if (txType() === 'in') {
+    const d = Core.invoiceDates(card, Core.dueYmOfClose(card, Core.closeYmOf(card, date)));
+    el.textContent = `Estorno: abate da fatura que vence em ${dm(d.dueDate)}. Não entra no saldo da conta nem nas receitas do mês.`;
+    return;
+  }
   const n = Math.max(1, Math.round(Number($('fParc').value) || 1)), v = parseMoney($('fAmt').value);
   const due = Core.invoiceDates(card, Core.dueYmOfClose(card, Core.closeYmOf(card, date)));
   const parts = v > 0 ? Core.splitInstallments(v, n) : [];
@@ -1138,7 +1151,7 @@ function drawCardHint() {
 }
 $('fPay').addEventListener('click', e => { const b = e.target.closest('[data-pm]'); if (b) { pickCard = b.dataset.pm; drawPay(); } });
 ['fAmt', 'fDate', 'fParc'].forEach(id => $(id).addEventListener('input', drawCardHint));
-['tIn', 'tOut'].forEach(id => $(id).addEventListener('change', drawPay));
+['tIn', 'tOut'].forEach(id => $(id).addEventListener('change', () => { pickCard = ''; drawPay(); }));
 let statusTouched = false;
 function statusLabels() {
   const inc = txType() === 'in';
@@ -1208,9 +1221,9 @@ $('txForm').addEventListener('submit', e => {
   const amount = parseMoney($('fAmt').value), date = $('fDate').value;
   if (!(amount > 0)) { $('txErr').textContent = 'Informe um valor maior que zero.'; $('fAmt').focus(); return; }
   if (!pickCat) { $('txErr').textContent = 'Escolha uma categoria.'; return; }
-  const onCard = !editRec && txType() === 'out' && !!cardById(pickCard);
+  const onCard = !editRec && !!cardById(pickCard), credit = onCard && txType() === 'in';
   const nRaw = onCard ? '' : $('fRepN').value.trim(), n = nRaw ? Math.round(Number(nRaw)) : 0;
-  const parc = onCard ? Math.round(Number($('fParc').value) || 1) : 1;
+  const parc = onCard && !credit ? Math.round(Number($('fParc').value) || 1) : 1;
   if (onCard && !(parc >= 1 && parc <= 48)) { $('txErr').textContent = 'Parcelas entre 1 e 48.'; return; }
   if (onCard && parc > 1 && $('fRep').checked) { $('txErr').textContent = 'Escolha parcelas ou repetir todo mês, não os dois.'; return; }
   if ($('fRep').checked && nRaw && !(n >= 2 && n <= 120)) { $('txErr').textContent = 'Número de vezes entre 2 e 120, ou deixe vazio.'; return; }
@@ -1233,7 +1246,7 @@ $('txForm').addEventListener('submit', e => {
   if (!onCard) { delete tx.card; delete tx.n; }
   const old = editTx && before.tx.find(x => x.id === tx.id);
   if ((tx.shift || tx.tax) && old && tx.status === 'previsto' && (old.amount !== tx.amount || old.date !== tx.date)) tx.manual = true;
-  let msg = editTx ? 'Lançamento atualizado' : (data.type === 'in' ? 'Receita lançada' : onCard ? `Compra no cartão lançada${parc > 1 ? ` em ${parc}x` : ''}` : 'Despesa lançada');
+  let msg = editTx ? 'Lançamento atualizado' : (credit ? 'Estorno lançado na fatura' : data.type === 'in' ? 'Receita lançada' : onCard ? `Compra no cartão lançada${parc > 1 ? ` em ${parc}x` : ''}` : 'Despesa lançada');
   if ($('fRep').checked && !tx.rec) {
     const ym = date.slice(0, 7);
     const r = { id: uid(), type: data.type, amount, desc: data.desc, cat: pickCat, day: parseDate(date).getDate(), start: ym, n, end: n ? addYm(ym, n - 1) : '', done: [ym] };
@@ -1790,7 +1803,7 @@ function descItem(key, v) {
   if (v === undefined || v === null) return key === 'invPaid' ? 'Não paga' : 'Apagado';
   const nm = x => x.desc || catById(x.cat).name;
   switch (key) {
-    case 'tx': return `${nm(v)} · ${v.type === 'in' ? '+' : '−'}${money(v.amount)} · ${dmy(v.date)} · ${v.status === 'previsto' ? (v.type === 'in' ? 'a receber' : 'a pagar') : (v.type === 'in' ? 'recebido' : 'pago')}${v.card ? ' · no cartão' : ''}`;
+    case 'tx': return `${nm(v)} · ${v.type === 'in' ? '+' : '−'}${money(v.amount)} · ${dmy(v.date)} · ${v.status === 'previsto' ? (v.type === 'in' ? 'a receber' : 'a pagar') : (v.type === 'in' ? 'recebido' : 'pago')}${v.card ? (v.type === 'in' ? ' · estorno no cartão' : ' · no cartão') : ''}`;
     case 'goals': return `${v.name} · meta ${money(v.target)} · guardado ${money(v.saved)}`;
     case 'rec': return `${nm(v)} · ${money(v.amount)} · todo dia ${v.day}`;
     case 'cats': return v.name + (v.budget ? ` · limite ${money(v.budget)}` : '');
